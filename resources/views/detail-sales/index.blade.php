@@ -117,9 +117,16 @@
         <div class="ml-auto flex items-end gap-3">
             <div>
                 <span class="mb-1 block text-xs invisible select-none" aria-hidden="true">Export</span>
-                <span id="export_count"
-                      class="hidden min-h-9 items-center text-sm font-medium text-foreground">
-                    0 data dipilih
+                <span class="flex items-center gap-2">
+                    <span id="export_count"
+                          class="hidden min-h-9 items-center text-sm font-medium text-foreground">
+                        0 data dipilih
+                    </span>
+                    <button type="button" id="clear_selection_btn"
+                            class="hidden min-h-9 items-center rounded-md border border-border px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                            title="Batalkan semua pilihan">
+                        ✕ Hapus pilihan
+                    </button>
                 </span>
             </div>
             <button type="button" id="refresh_match_btn" onclick="refreshAllMatchStatus(this)"
@@ -2252,6 +2259,7 @@
                 var bulkBtn = document.getElementById('bulk_btn');
                 var bulkCreateBtn = document.getElementById('bulk_create_btn');
                 var bulkDeleteBtn = document.getElementById('bulk_delete_btn');
+                var clearBtn = document.getElementById('clear_selection_btn');
                 if (count > 0) {
                     countEl.classList.remove('hidden');
                     countEl.classList.add('flex');
@@ -2260,6 +2268,10 @@
                     if (bulkBtn) bulkBtn.disabled = false;
                     if (bulkCreateBtn) bulkCreateBtn.disabled = false;
                     if (bulkDeleteBtn) bulkDeleteBtn.disabled = false;
+                    if (clearBtn) {
+                        clearBtn.classList.remove('hidden');
+                        clearBtn.classList.add('inline-flex');
+                    }
                 } else {
                     countEl.classList.add('hidden');
                     countEl.classList.remove('flex');
@@ -2267,8 +2279,24 @@
                     if (bulkBtn) bulkBtn.disabled = true;
                     if (bulkCreateBtn) bulkCreateBtn.disabled = true;
                     if (bulkDeleteBtn) bulkDeleteBtn.disabled = true;
+                    if (clearBtn) {
+                        clearBtn.classList.add('hidden');
+                        clearBtn.classList.remove('inline-flex');
+                    }
                 }
                 syncSelectAll();
+            }
+
+            // Kosongkan semua pilihan tanpa reload.
+            function clearSelection() {
+                selectedIds.clear();
+                syncVisibleChecks();
+                updateExportUI();
+            }
+
+            var clearSelectionBtn = document.getElementById('clear_selection_btn');
+            if (clearSelectionBtn) {
+                clearSelectionBtn.addEventListener('click', clearSelection);
             }
 
             // Sinkronkan status header & checkbox tiap kali tabel digambar ulang
@@ -2513,6 +2541,10 @@
                     importToast(failed > 0 ? 'error' : 'success',
                         'Bulk ' + label + ': ' + ok + ' berhasil, ' + skipped + ' sudah ada, ' + failed + ' gagal.');
 
+                    // Semua sukses: bersihkan pilihan supaya tidak "nyangkut".
+                    // Kalau ada yang gagal, pilihan disimpan untuk diulang.
+                    if (failed === 0) clearSelection();
+
                     if (unitIssueFail) {
                         closeBulkModal();
                         showUnitIssues('Satuan belum ada saat bulk ' + label, unitIssueFail.issues, unitIssueFail.doc, unitIssueFail.type);
@@ -2617,6 +2649,8 @@
                     closeBtn.disabled = false;
                     importToast(failed > 0 ? 'error' : 'success',
                         'Bulk Hapus Accurate: ' + ok + ' dihapus, ' + skipped + ' tidak ada, ' + failed + ' gagal.');
+
+                    if (failed === 0) clearSelection();
                 });
             }
 
