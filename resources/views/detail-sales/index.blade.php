@@ -107,6 +107,13 @@
                 Reset
             </button>
         </div>
+        <div>
+            <span class="mb-1 block text-xs invisible select-none" aria-hidden="true">Terapkan</span>
+            <button type="button" id="f_apply"
+                    class="min-h-9 w-full rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Terapkan
+            </button>
+        </div>
         <div class="ml-auto flex items-end gap-3">
             <div>
                 <span class="mb-1 block text-xs invisible select-none" aria-hidden="true">Export</span>
@@ -2162,25 +2169,27 @@
                 return true;
             });
 
-            $('#f_status, #f_nama, #f_faktur, #f_ext_so, #f_ext_do, #f_ext_inv, #f_cust_type').on('change', function() {
-                filterTable.draw();
-            });
-
-            // Bulan/Tahun = filter server-side: ganti pilihan → reload dgn ?bulan=&tahun=.
-            function reloadBulanTahun() {
+            // Semua filter baru berlaku setelah tombol Terapkan diklik, supaya
+            // mengganti periode tidak memicu reload + calculate berulang kali.
+            function applyFilters() {
                 var params = new URLSearchParams(window.location.search);
                 var b = $('#f_bulan').val() || [];
                 var t = $('#f_tahun').val() || [];
                 if (b.length) params.set('bulan', b.join(',')); else params.delete('bulan');
                 if (t.length) params.set('tahun', t.join(',')); else params.delete('tahun');
                 params.set('tab', @json($tab));
-                window.location.search = params.toString();
-            }
-            $('#f_bulan, #f_tahun').on('change', reloadBulanTahun);
 
-            $('#f_tgl_dari, #f_tgl_sampai').on('change', function() {
-                filterTable.draw();
-            });
+                var target = params.toString();
+                var current = window.location.search.replace(/^\?/, '');
+
+                if (target !== current) {
+                    window.location.search = target; // reload hanya bila periode berubah
+                } else {
+                    filterTable.draw();
+                }
+            }
+
+            $('#f_apply').on('click', applyFilters);
 
             $('#f_reset').on('click', function() {
                 $('#f_status, #f_nama, #f_faktur').val([]);
