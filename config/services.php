@@ -43,4 +43,14 @@ return [
         'date_filter_field' => env('BASEROW_DATE_FIELD', 'Tanggal'),
     ],
 
+    /*
+    | Respons mentah Accurate (objek dokumen utuh) bisa puluhan KB per
+    | transaksi. Default tidak disimpan agar tabel tidak membengkak;
+    | aktifkan sementara lewat env bila sedang menelusuri masalah API.
+    */
+    'accurate' => [
+        'store_raw_response' => env('ACCURATE_STORE_RAW_RESPONSE', false),
+        'max_raw_bytes' => (int) env('ACCURATE_MAX_RAW_BYTES', 16384),
+    ],
+
 ];

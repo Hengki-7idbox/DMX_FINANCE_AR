@@ -54,17 +54,39 @@ class PelunasanDbmController extends Controller
             $query->where('status', $status);
         }
 
-        $receipts = $query->limit(1000)->get();
+        // Ringkasan dihitung dari seluruh hasil filter (bukan hanya halaman
+        // yang tampil), supaya angka Total/Terkirim tidak terpotong limit.
+        $aggregate = (clone $query)->reorder();
+
+        $statusCounts = (clone $aggregate)
+            ->selectRaw('status, COUNT(*) AS total')
+            ->groupBy('status')
+            ->pluck('total', 'status')
+            ->all();
 
         $summary = [
-            'total' => $receipts->count(),
-            'ready' => $receipts->where('status', DbmReceipt::STATUS_READY)->count(),
-            'sent' => $receipts->where('status', DbmReceipt::STATUS_SENT)->count(),
-            'failed' => $receipts->where('status', DbmReceipt::STATUS_FAILED)->count(),
-            'skipped' => $receipts->where('status', DbmReceipt::STATUS_SKIPPED)->count(),
-            'reverted' => $receipts->where('status', DbmReceipt::STATUS_REVERTED)->count(),
-            'amount' => (float) $receipts->sum('cheque_amount'),
+            'total' => (int) array_sum($statusCounts),
+            'ready' => (int) ($statusCounts[DbmReceipt::STATUS_READY] ?? 0),
+            'sent' => (int) ($statusCounts[DbmReceipt::STATUS_SENT] ?? 0),
+            'failed' => (int) ($statusCounts[DbmReceipt::STATUS_FAILED] ?? 0),
+            'skipped' => (int) ($statusCounts[DbmReceipt::STATUS_SKIPPED] ?? 0),
+            'reverted' => (int) ($statusCounts[DbmReceipt::STATUS_REVERTED] ?? 0),
+            'amount' => (float) (clone $aggregate)->sum('cheque_amount'),
         ];
+
+        // Kolom JSON (request/response Accurate) sengaja tidak ditarik: bisa
+        // puluhan KB per receipt dan tidak dipakai tampilan.
+        $receipts = $query
+            ->select([
+                'id', 'upload_id', 'sequence_no', 'transaction_id', 'branch',
+                'payment_date', 'bank_account', 'cheque_no', 'cheque_date',
+                'cheque_amount', 'bill_to_id', 'bill_to_id_ext', 'is_ppn',
+                'ar_overpay', 'overpay_used', 'description', 'status',
+                'accurate_id', 'accurate_number', 'message', 'sent_at',
+                'reverted_at', 'reverted_by', 'version', 'created_at', 'updated_at',
+            ])
+            ->paginate(100)
+            ->withQueryString();
 
         $monthOptions = DbmReceipt::query()
             ->selectRaw('DISTINCT YEAR(payment_date) AS y, MONTH(payment_date) AS m')

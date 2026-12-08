@@ -445,6 +445,7 @@
                     </tbody>
                 </table>
             </div>
+            <div class="mt-3">{{ $receipts->links() }}</div>
         </x-card>
 
         {{-- Modal hasil --}}

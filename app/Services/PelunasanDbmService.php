@@ -791,7 +791,7 @@ class PelunasanDbmService
                     'status' => DbmReceipt::STATUS_FAILED,
                     'message' => $message,
                     'request_json' => json_encode($payload),
-                    'response_json' => json_encode($response['body'] ?? []),
+                    'response_json' => $this->responseLog($response['body'] ?? [], true),
                 ]);
                 $results[] = $base + ['status' => 'failed', 'message' => $message, 'lines' => $lineInfo];
                 continue;
@@ -824,7 +824,7 @@ class PelunasanDbmService
                 'accurate_number' => $accurateNumber ?: $receipt->sequence_no,
                 'sent_at' => now(),
                 'request_json' => json_encode($payload),
-                'response_json' => json_encode($response['body'] ?? []),
+                'response_json' => $this->responseLog($response['body'] ?? []),
                 'message' => $note,
             ]);
 
@@ -841,6 +841,32 @@ class PelunasanDbmService
         }
 
         return $results;
+    }
+
+    /**
+     * Respons mentah Accurate hanya disimpan bila ACCURATE_STORE_RAW_RESPONSE
+     * aktif. Default null: kolom accurate_id/number/status sudah cukup, dan
+     * respons utuh (objek dokumen + seluruh invoice) bisa puluhan KB per
+     * receipt sehingga tabel cepat membengkak.
+     */
+    private function responseLog(mixed $body, bool $force = false): ?string
+    {
+        if (! is_array($body) || $body === []) {
+            return null;
+        }
+
+        if (! $force && ! config('services.accurate.store_raw_response', false)) {
+            return null;
+        }
+
+        $json = json_encode($body);
+        if ($json === false) {
+            return null;
+        }
+
+        $max = (int) config('services.accurate.max_raw_bytes', 16384);
+
+        return $max > 0 && strlen($json) > $max ? substr($json, 0, $max) : $json;
     }
 
     /**

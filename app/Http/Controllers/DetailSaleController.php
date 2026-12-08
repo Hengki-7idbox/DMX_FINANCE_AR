@@ -3005,13 +3005,43 @@ class DetailSaleController extends Controller
             ['doc_number' => $doc, 'type' => $type],
             [
                 'payload' => json_encode($payload, $json),
-                'response' => json_encode($result['body'] ?? [], $json),
+                'response' => $this->responseLog($result),
                 'accurate_id' => isset($r['id']) ? (int) $r['id'] : null,
                 'accurate_number' => isset($r['number']) ? (string) $r['number'] : $doc,
                 'accurate_status' => isset($r['status']) ? (string) $r['status'] : null,
                 'http_status' => $result['status'] ?? null,
             ]
         )->restore();
+    }
+
+    /**
+     * Jawaban Accurate hanya disimpan saat gagal (untuk diagnosa). Saat sukses,
+     * kolom accurate_id/number/status sudah cukup — objek dokumen utuh bisa
+     * ratusan KB dan tidak dipakai aplikasi.
+     */
+    private function responseLog(array $result): ?string
+    {
+        $ok = ($result['ok'] ?? false) === true;
+
+        // Sukses: kolom accurate_id/number/status sudah cukup. Respons utuh
+        // hanya disimpan bila sedang debug (ACCURATE_STORE_RAW_RESPONSE=true).
+        if ($ok && ! config('services.accurate.store_raw_response', false)) {
+            return null;
+        }
+
+        $body = $result['body'] ?? [];
+        if (! is_array($body) || $body === []) {
+            return null;
+        }
+
+        $json = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($json === false) {
+            return null;
+        }
+
+        $max = (int) config('services.accurate.max_raw_bytes', 16384);
+
+        return $max > 0 && strlen($json) > $max ? substr($json, 0, $max) : $json;
     }
 
     private function isNotFound(?string $message): bool
