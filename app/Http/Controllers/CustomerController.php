@@ -63,7 +63,7 @@ class CustomerController extends Controller
             'customer_code' => [
                 'required',
                 'string',
-                'max:20',
+                'max:100',
                 Rule::unique('customers', 'customer_code')
                     ->where('source_type', $request->input('source_type', $tab)),
             ],

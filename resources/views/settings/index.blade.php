@@ -95,6 +95,48 @@
 
         <x-card class="mb-4">
             <div class="border-b border-border px-4 py-3">
+                <h3 class="text-sm font-semibold text-foreground">Pelunasan DBM</h3>
+                <p class="mt-1 text-xs text-tertiary">
+                    Dipakai halaman Pelunasan Finance AR (DBM) untuk Jakarta &amp; Surabaya.
+                    Pemetaan akun per-akun ada di Master Data → Mapping Akun.
+                </p>
+            </div>
+            <div class="grid grid-cols-1 gap-4 p-4 md:grid-cols-2">
+                <div>
+                    <label for="pelunasan_payment_method" class="mb-1 block text-xs font-medium text-muted-foreground">Metode Pembayaran</label>
+                    <input type="text" id="pelunasan_payment_method" name="pelunasan_payment_method" value="{{ old('pelunasan_payment_method', $settings['pelunasan_payment_method'] ?? 'BANK_TRANSFER') }}"
+                           class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                </div>
+                <div>
+                    <label for="pelunasan_bank_no" class="mb-1 block text-xs font-medium text-muted-foreground">Rekening Default (bila XML kosong)</label>
+                    <input type="text" id="pelunasan_bank_no" name="pelunasan_bank_no" value="{{ old('pelunasan_bank_no', $settings['pelunasan_bank_no'] ?? '110201') }}"
+                           class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                </div>
+                <div>
+                    <label for="pelunasan_disc_account" class="mb-1 block text-xs font-medium text-muted-foreground">Akun Diskon PPN</label>
+                    <input type="text" id="pelunasan_disc_account" name="pelunasan_disc_account" value="{{ old('pelunasan_disc_account', $settings['pelunasan_disc_account'] ?? '210410') }}"
+                           class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                </div>
+                <div>
+                    <label for="pelunasan_other_income_account" class="mb-1 block text-xs font-medium text-muted-foreground">Akun Pendapatan Lain-lain</label>
+                    <input type="text" id="pelunasan_other_income_account" name="pelunasan_other_income_account" value="{{ old('pelunasan_other_income_account', $settings['pelunasan_other_income_account'] ?? '710400') }}"
+                           class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                </div>
+                <div>
+                    <label for="pelunasan_titipan_account" class="mb-1 block text-xs font-medium text-muted-foreground">Akun Uang Titipan</label>
+                    <input type="text" id="pelunasan_titipan_account" name="pelunasan_titipan_account" value="{{ old('pelunasan_titipan_account', $settings['pelunasan_titipan_account'] ?? '210205') }}"
+                           class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                </div>
+                <div>
+                    <label for="pelunasan_ar_account" class="mb-1 block text-xs font-medium text-muted-foreground">Akun Piutang (jurnal selisih)</label>
+                    <input type="text" id="pelunasan_ar_account" name="pelunasan_ar_account" value="{{ old('pelunasan_ar_account', $settings['pelunasan_ar_account'] ?? '110301') }}"
+                           class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                </div>
+            </div>
+        </x-card>
+
+        <x-card class="mb-4">
+            <div class="border-b border-border px-4 py-3">
                 <h3 class="text-sm font-semibold text-foreground">Coretax</h3>
             </div>
             <div class="grid grid-cols-1 gap-4 p-4 md:grid-cols-2">

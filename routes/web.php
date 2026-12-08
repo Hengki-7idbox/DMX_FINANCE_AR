@@ -3,6 +3,7 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\CustomerXmlImportController;
 use App\Http\Controllers\CustomerGroupController;
 use App\Http\Controllers\PaymentTermController;
 use App\Http\Controllers\BankAccountController;
@@ -11,6 +12,7 @@ use App\Http\Controllers\SalesReturnController;
 use App\Http\Controllers\DetailSaleController;
 use App\Http\Controllers\FakturPajakController;
 use App\Http\Controllers\MappingCustomerController;
+use App\Http\Controllers\MappingAccountController;
 use App\Http\Controllers\MappingProductController;
 use App\Http\Controllers\MappingUnitController;
 use App\Http\Controllers\CoretaxItemCodeController;
@@ -18,6 +20,7 @@ use App\Http\Controllers\CoretaxKeywordController;
 use App\Http\Controllers\TaxXmlExternalController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\PelunasanDbmController;
 use App\Http\Controllers\BankTransactionController;
 use App\Http\Controllers\ReconciliationController;
 use App\Http\Controllers\CollectionController;
@@ -36,12 +39,15 @@ Route::get('/', function () {
 require __DIR__.'/auth.php';
 
 // Protected Routes
-Route::middleware(['auth', 'verified'])->group(function () {
+Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     // Dashboard
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     
     // Master Data
     Route::post('customers/import', [CustomerController::class, 'import'])->name('customers.import');
+    Route::post('customers/import-xml/init', [CustomerXmlImportController::class, 'init'])->name('customers.import-xml.init');
+    Route::post('customers/import-xml/chunk', [CustomerXmlImportController::class, 'chunk'])->name('customers.import-xml.chunk');
+    Route::post('customers/import-xml/finish', [CustomerXmlImportController::class, 'finish'])->name('customers.import-xml.finish');
     Route::post('customers/import-tax-numbers', [CustomerController::class, 'importTaxNumbers'])->name('customers.import-tax-numbers');
     Route::get('customers/import/template', [CustomerController::class, 'importTemplate'])->name('customers.import.template');
     Route::delete('customers/clear', [CustomerController::class, 'clear'])->name('customers.clear');
@@ -55,6 +61,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('retur-sales', [SalesReturnController::class, 'index'])->name('retur-sales.index');
     Route::post('retur-sales/import', [SalesReturnController::class, 'import'])->name('retur-sales.import');
     Route::get('detail-sales', [DetailSaleController::class, 'index'])->name('detail-sales.index');
+    Route::get('detail-sales/pelunasan-status', [DetailSaleController::class, 'pelunasanStatus'])->name('detail-sales.pelunasan-status');
     Route::post('detail-sales/import', [DetailSaleController::class, 'import'])->name('detail-sales.import');
     Route::get('detail-sales/items/{docNumber}', [DetailSaleController::class, 'items'])->name('detail-sales.items');
     Route::delete('detail-sales/clear', [DetailSaleController::class, 'clear'])->name('detail-sales.clear');
@@ -79,11 +86,18 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::delete('faktur-pajak/clear', [FakturPajakController::class, 'clear'])->name('faktur-pajak.clear');
     Route::put('faktur-pajak/reference', [FakturPajakController::class, 'updateReference'])->name('faktur-pajak.reference');
     Route::get('mapping-customers', [MappingCustomerController::class, 'index'])->name('mapping-customers.index');
+    Route::get('mapping-customers/lookup', [MappingCustomerController::class, 'lookup'])->name('mapping-customers.lookup');
     Route::post('mapping-customers', [MappingCustomerController::class, 'store'])->name('mapping-customers.store');
     Route::post('mapping-customers/import', [MappingCustomerController::class, 'import'])->name('mapping-customers.import');
     Route::delete('mapping-customers/clear', [MappingCustomerController::class, 'clear'])->name('mapping-customers.clear');
     Route::put('mapping-customers/{mappingCustomer}', [MappingCustomerController::class, 'update'])->name('mapping-customers.update');
     Route::delete('mapping-customers/{mappingCustomer}', [MappingCustomerController::class, 'destroy'])->name('mapping-customers.destroy');
+    Route::get('mapping-accounts', [MappingAccountController::class, 'index'])->name('mapping-accounts.index');
+    Route::get('mapping-accounts/create', [MappingAccountController::class, 'create'])->name('mapping-accounts.create');
+    Route::post('mapping-accounts', [MappingAccountController::class, 'store'])->name('mapping-accounts.store');
+    Route::get('mapping-accounts/{mappingAccount}/edit', [MappingAccountController::class, 'edit'])->name('mapping-accounts.edit');
+    Route::put('mapping-accounts/{mappingAccount}', [MappingAccountController::class, 'update'])->name('mapping-accounts.update');
+    Route::delete('mapping-accounts/{mappingAccount}', [MappingAccountController::class, 'destroy'])->name('mapping-accounts.destroy');
     Route::get('mapping-products', [MappingProductController::class, 'index'])->name('mapping-products.index');
     Route::post('mapping-products', [MappingProductController::class, 'store'])->name('mapping-products.store');
     Route::post('mapping-products/import', [MappingProductController::class, 'import'])->name('mapping-products.import');
@@ -159,6 +173,17 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::resource('invoices', InvoiceController::class)->except(['show']);
     
     // Pembayaran
+    // Pelunasan Finance AR (DBM) — upload XML Accurate Desktop lalu kirim ke Accurate Online.
+    Route::get('pelunasan-dbm', [PelunasanDbmController::class, 'index'])->name('pelunasan-dbm.index');
+    Route::post('pelunasan-dbm/upload', [PelunasanDbmController::class, 'upload'])->name('pelunasan-dbm.upload');
+    Route::post('pelunasan-dbm/push', [PelunasanDbmController::class, 'push'])->name('pelunasan-dbm.push');
+    Route::post('pelunasan-dbm/revert', [PelunasanDbmController::class, 'revert'])->name('pelunasan-dbm.revert');
+    Route::post('pelunasan-dbm/simulate', [PelunasanDbmController::class, 'simulate'])->name('pelunasan-dbm.simulate');
+    Route::post('pelunasan-dbm/revalidate', [PelunasanDbmController::class, 'revalidate'])->name('pelunasan-dbm.revalidate');
+    Route::post('pelunasan-dbm/delete-uploads', [PelunasanDbmController::class, 'deleteUploads'])->name('pelunasan-dbm.delete-uploads');
+    Route::post('pelunasan-dbm/delete-range', [PelunasanDbmController::class, 'deleteRange'])->name('pelunasan-dbm.delete-range');
+    Route::post('pelunasan-dbm/sync-status', [PelunasanDbmController::class, 'syncStatus'])->name('pelunasan-dbm.sync-status');
+
     Route::get('payments', [PaymentController::class, 'index'])->name('payments.index');
     Route::post('payments/upload', [PaymentController::class, 'uploadXml'])->name('payments.upload');
     Route::post('payments/export', [PaymentController::class, 'exportXml'])->name('payments.export');
@@ -207,6 +232,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('settings', [SettingController::class, 'index'])->name('settings.index');
     Route::put('settings', [SettingController::class, 'update'])->name('settings.update');
 
-    Route::resource('users', UserController::class);
+    Route::resource('users', UserController::class)->except(['show', 'create', 'edit']);
+    Route::patch('users/{user}/password', [UserController::class, 'updatePassword'])->name('users.password');
+    Route::patch('users/{user}/toggle', [UserController::class, 'toggleActive'])->name('users.toggle');
+
+    Route::post('user-groups', [UserController::class, 'storeGroup'])->name('user-groups.store');
+    Route::put('user-groups/{role}', [UserController::class, 'updateGroup'])->name('user-groups.update');
+    Route::patch('user-groups/{role}/toggle', [UserController::class, 'toggleGroup'])->name('user-groups.toggle');
+    Route::delete('user-groups/{role}', [UserController::class, 'destroyGroup'])->name('user-groups.destroy');
+
+    Route::put('users/access/{role}', [UserController::class, 'updateAccess'])->name('users.access.update');
     });
 });

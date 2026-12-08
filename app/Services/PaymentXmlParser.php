@@ -38,11 +38,24 @@ class PaymentXmlParser
                 if ($invoiceId === '') {
                     continue;
                 }
+
+                $discounts = [];
+                foreach ($line->DiscountLine as $discount) {
+                    $accountNo = trim((string) $discount->DISCACCOUNT);
+                    $amount = (float) $discount->DISCOUNT;
+                    if ($accountNo !== '' && $amount != 0.0) {
+                        $discounts[] = ['accountNo' => $accountNo, 'amount' => $amount];
+                    }
+                }
+
                 $lines[] = [
                     'ar_invoice_id' => $invoiceId,
                     'payment_amount' => (float) $line->PAYMENTAMOUNT,
                     'pph23_amount' => (float) $line->PPH23AMOUNT,
+                    'pph23_rate' => (float) $line->PPH23RATE,
+                    'pph23_number' => trim((string) $line->PPH23NUMBER) ?: null,
                     'disctaken_amount' => (float) $line->DISCTAKENAMOUNT,
+                    'discount_lines' => $discounts,
                 ];
                 $lineCount++;
             }
@@ -64,6 +77,11 @@ class PaymentXmlParser
                 'bill_to_id' => trim((string) $node->BILLTOID) ?: null,
                 'description' => trim((string) $node->DESCRIPTION) ?: null,
                 'void' => (string) $node->VOID === '1',
+                'ar_overpay' => $this->numberOrNull((string) $node->AROVERPAY),
+                'overpay_used' => $this->numberOrNull((string) $node->OVERPAYUSED),
+                'apply_from_credit' => (float) $node->APPLYFROMCREDIT,
+                'return_credit' => (float) $node->RETURNCREDIT,
+                'rate' => (float) $node->RATE ?: 1.0,
                 'lines' => $lines,
             ];
         }
@@ -88,5 +106,15 @@ class PaymentXmlParser
         }
 
         return date('Y-m-d', strtotime($raw));
+    }
+
+    private function numberOrNull(string $raw): ?float
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return null;
+        }
+
+        return (float) $raw;
     }
 }

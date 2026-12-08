@@ -61,5 +61,10 @@ class DatabaseSeeder extends Seeder
         foreach ($banks as $bank) {
             BankAccount::create($bank);
         }
+
+        // Default Pelunasan DBM (akun + mapping customer) — abaikan bila duplikat.
+        $this->call([
+            DatabaseDefaultSeeder::class,
+        ]);
     }
 }

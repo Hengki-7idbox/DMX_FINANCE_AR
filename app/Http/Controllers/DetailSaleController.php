@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Imports\DetailSaleItemsImport;
 use App\Imports\DetailSalesImport;
 use App\Models\Customer;
+use App\Models\DbmReceipt;
 use App\Models\DetailSale;
 use App\Models\DetailSaleItem;
 use App\Models\ExternalDocument;
@@ -19,6 +20,7 @@ use App\Services\AccurateApiClient;
 use App\Services\AccurateItemUnitService;
 use App\Services\CoretaxXmlBuilder;
 use App\Services\ExternalXmlBuilder;
+use App\Services\PelunasanDbmService;
 use App\Support\Taxability;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -165,6 +167,36 @@ class DetailSaleController extends Controller
             }
         }
 
+        // Mark pelunasan: tab internal dari XML DBM yang diupload, tab external
+        // dari status invoice di Accurate Online (di-cache 10 menit).
+        $pelunasanMap = [];
+        if ($tab === DetailSale::SOURCE_INTERNAL && $docNumbers !== []) {
+            $pelunasanRows = DB::table('dbm_receipt_lines as l')
+                ->join('dbm_receipts as r', 'r.id', '=', 'l.receipt_id')
+                ->whereIn('l.ar_invoice_id', $docNumbers)
+                ->whereIn('r.status', [DbmReceipt::STATUS_SENT, DbmReceipt::STATUS_READY])
+                ->orderByDesc('r.sent_at')
+                ->orderByDesc('r.id')
+                ->get(['l.ar_invoice_id', 'l.payment_amount', 'r.sequence_no', 'r.status', 'r.accurate_number']);
+
+            foreach ($pelunasanRows as $row) {
+                $doc = (string) $row->ar_invoice_id;
+                if (isset($pelunasanMap[$doc])) {
+                    continue;
+                }
+                $pelunasanMap[$doc] = [
+                    'no' => (string) $row->sequence_no,
+                    'amount' => (float) $row->payment_amount,
+                    'status' => (string) $row->status,
+                    'accurate_number' => $row->accurate_number,
+                ];
+            }
+        }
+
+        // Mark pelunasan tab external diambil asinkron (tombol "Sync Pelunasan")
+        // supaya halaman tidak menunggu 3.000+ invoice dari Accurate.
+        $extPelunasanStatus = [];
+
         // Payload ringkas untuk render client-side (DataTables deferRender).
         $payload = $detailSales->map(fn ($r) => [
             'id' => $r->id,
@@ -206,6 +238,11 @@ class DetailSaleController extends Controller
             'owing' => (float) $r->owing,
             'payment_amount' => (float) $r->payment_amount,
             'calculate_field' => (float) $r->calculate_field,
+            'pelunasan' => $tab === DetailSale::SOURCE_INTERNAL
+                ? ($pelunasanMap[(string) $r->doc_number] ?? null)
+                : (isset($extPelunasanStatus[(string) $r->doc_number])
+                    ? ['status' => (string) $extPelunasanStatus[(string) $r->doc_number]]
+                    : null),
         ])->values();
 
         // Opsi filter Bulan/Tahun (distinct seluruh data tab) + total utk modal clear.
@@ -573,6 +610,33 @@ class DetailSaleController extends Controller
     /**
      * Hitung ulang status Match/Unmatch satu dokumen tanpa reload halaman.
      */
+    /**
+     * Status pelunasan invoice untuk mark kolom "Pelunasan" tab external.
+     * Diambil dari Accurate Online dan di-cache; dipanggil asinkron dari halaman.
+     */
+    public function pelunasanStatus(Request $request)
+    {
+        $bulan = (int) $request->query('bulan', now()->month);
+        $tahun = (int) $request->query('tahun', now()->year);
+
+        if ($bulan < 1 || $bulan > 12 || $tahun < 2000) {
+            return response()->json(['ok' => false, 'message' => 'Bulan/tahun tidak valid.'], 422);
+        }
+
+        $service = app(PelunasanDbmService::class);
+        if ($request->boolean('refresh')) {
+            $service->forgetExternalStatuses($bulan, $tahun);
+        }
+
+        try {
+            $marks = $service->externalStatuses($bulan, $tahun);
+        } catch (\Throwable $e) {
+            return response()->json(['ok' => false, 'message' => $e->getMessage()], 502);
+        }
+
+        return response()->json(['ok' => true, 'marks' => $marks, 'count' => count($marks)]);
+    }
+
     public function matchStatus(Request $request)
     {
         $data = $request->validate([

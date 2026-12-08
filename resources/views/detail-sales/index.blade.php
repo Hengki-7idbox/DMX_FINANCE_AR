@@ -124,6 +124,14 @@
                 <span id="refresh_match_label">Refresh Status</span>
             </button>
             @if($tab === 'external')
+            <button type="button" id="refresh_pelunasan_btn" onclick="syncPelunasanStatus(this)"
+                    title="Ambil status pelunasan (Lunas/Belum Lunas) dari Accurate Online untuk bulan yang sedang tampil"
+                    class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <svg id="refresh_pelunasan_icon" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" />
+                </svg>
+                <span id="refresh_pelunasan_label">Sync Pelunasan</span>
+            </button>
             <button type="button" id="refresh_ext_btn" onclick="openRefreshModal()"
                     class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -223,6 +231,7 @@
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Tahap</th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Faktur Pajak</th>
                         @endif
+                        <th class="h-10 px-2 text-left font-medium text-muted-foreground">Pelunasan</th>
                         <th class="px-2 pb-1 pt-2 text-left align-top font-medium text-muted-foreground">
                             <span class="block">Customer No.</span>
                             @if($tab === 'external')
@@ -1790,6 +1799,60 @@
                 return docs;
             };
 
+            // ==== Mark Pelunasan (tab external) dari Accurate Online ====
+            var PELUNASAN_STATUS_URL = @json(route('detail-sales.pelunasan-status'));
+            var IS_EXTERNAL_TAB = @json($tab === 'external');
+            var DS_FILTER_BULAN = @json($filterBulan);
+            var DS_FILTER_TAHUN = @json($filterTahun);
+            var pelunasanSynced = false;
+
+            window.syncPelunasanStatus = function (btn, refresh) {
+                if (!IS_EXTERNAL_TAB) return;
+                if (!DS_FILTER_BULAN || DS_FILTER_BULAN.length !== 1 || !DS_FILTER_TAHUN || DS_FILTER_TAHUN.length !== 1) {
+                    if (refresh) alert('Pilih tepat satu bulan dan satu tahun dulu untuk sync pelunasan.');
+                    return;
+                }
+
+                var icon = document.getElementById('refresh_pelunasan_icon');
+                var label = document.getElementById('refresh_pelunasan_label');
+                var oldLabel = label ? label.textContent : '';
+                if (btn) btn.disabled = true;
+                if (icon) icon.classList.add('animate-spin');
+                if (label) label.textContent = 'Memuat...';
+
+                var url = PELUNASAN_STATUS_URL + '?bulan=' + encodeURIComponent(DS_FILTER_BULAN[0])
+                    + '&tahun=' + encodeURIComponent(DS_FILTER_TAHUN[0])
+                    + (refresh ? '&refresh=1' : '');
+
+                fetch(url, { headers: { 'Accept': 'application/json' } })
+                    .then(function (res) { return res.json(); })
+                    .then(function (j) {
+                        if (!j.ok) throw new Error(j.message || 'Gagal memuat status pelunasan.');
+                        var marks = j.marks || {};
+                        updateDsRows(function () { return true; }, function (row) {
+                            var st = marks[row.doc_number];
+                            row.pelunasan = st ? { status: st } : null;
+                        });
+                        pelunasanSynced = true;
+                        if (label) label.textContent = 'Pelunasan: ' + (j.count || 0);
+                    })
+                    .catch(function (e) {
+                        if (refresh) alert('Sync pelunasan gagal: ' + e.message);
+                        if (label) label.textContent = oldLabel || 'Sync Pelunasan';
+                    })
+                    .finally(function () {
+                        if (btn) btn.disabled = false;
+                        if (icon) icon.classList.remove('animate-spin');
+                    });
+            };
+
+            // Muat otomatis sekali saat halaman external dibuka (hasil di-cache 30 menit di server).
+            if (IS_EXTERNAL_TAB) {
+                setTimeout(function () {
+                    if (!pelunasanSynced) window.syncPelunasanStatus(null, false);
+                }, 400);
+            }
+
             var BADGE_BASE = 'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ';
             function badgeHtml(status) {
                 if (status === 'match') return '<span class="' + BADGE_BASE + 'bg-success/10 text-success">Match</span>';
@@ -1914,6 +1977,28 @@
                                 + (checking ? ' disabled' : '')
                                 + ' onclick="refreshMatchStatus(this)" title="Klik untuk pilih: cek match saja atau cek + Accurate" aria-label="Cek status dokumen">'
                                 + icon + '</button></span>';
+                        } },
+                    { data: 'pelunasan', orderable: false, className: 'px-2 py-1.5',
+                        render: function (v, type) {
+                            if (type !== 'display') return v && v.status ? v.status : '';
+                            if (!v) return '<span class="text-muted-foreground">-</span>';
+
+                            if (IS_EXTERNAL_TAB) {
+                                var s = String(v.status || '').toLowerCase();
+                                var cls = s === 'lunas'
+                                    ? 'bg-success/10 text-success ring-success/30'
+                                    : (s.indexOf('sebagian') !== -1
+                                        ? 'bg-warning/10 text-warning ring-warning/30'
+                                        : 'bg-muted text-muted-foreground ring-border');
+                                return '<span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ' + cls + '">'
+                                    + escapeHtml(v.status || '-') + '</span>';
+                            }
+
+                            var label = v.no || '-';
+                            var title = (v.status === 'sent' ? 'Terkirim ke Accurate' : 'Siap dikirim')
+                                + (v.amount ? ' · ' + formatRp(v.amount) : '');
+                            return '<span title="' + escapeHtml(title) + '" class="inline-flex items-center rounded-full bg-success/10 px-2 py-0.5 text-xs font-semibold text-success ring-1 ring-success/30">'
+                                + escapeHtml(label) + '</span>';
                         } },
                     { data: 'customer_code', className: 'px-2 py-1.5 text-foreground',
                         render: function (v, type) { if (type !== 'display') return v || ''; return escapeHtml(v || '-'); } },

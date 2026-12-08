@@ -25,6 +25,7 @@
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">Master Data</p>
 
+                @can('page.customers')
                 <a href="{{ route('customers.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('customers.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -32,7 +33,9 @@
                     </svg>
                     Customer
                 </a>
+                @endcan
 
+                @can('page.customer-groups')
                 <a href="{{ route('customer-groups.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('customer-groups.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -40,7 +43,9 @@
                     </svg>
                     Group Customer
                 </a>
+                @endcan
 
+                @can('page.recap-sales')
                 <a href="{{ route('recap-sales.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('recap-sales.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -48,7 +53,9 @@
                     </svg>
                     Recap Sales
                 </a>
+                @endcan
 
+                @can('page.retur-sales')
                 <a href="{{ route('retur-sales.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('retur-sales.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -56,7 +63,9 @@
                     </svg>
                     Retur Sales
                 </a>
+                @endcan
 
+                @can('page.detail-sales')
                 <a href="{{ route('detail-sales.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('detail-sales.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -64,7 +73,9 @@
                     </svg>
                     Detail Sales
                 </a>
+                @endcan
 
+                @can('page.faktur-pajak')
                 <a href="{{ route('faktur-pajak.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('faktur-pajak.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -72,7 +83,9 @@
                     </svg>
                     Faktur Pajak
                 </a>
+                @endcan
 
+                @can('page.mapping-customers')
                 <a href="{{ route('mapping-customers.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('mapping-customers.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -80,7 +93,19 @@
                     </svg>
                     Mapping Customer
                 </a>
+                @endcan
 
+                @can('page.mapping-accounts')
+                <a href="{{ route('mapping-accounts.index') }}"
+                   class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('mapping-accounts.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
+                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                    </svg>
+                    Mapping Akun
+                </a>
+                @endcan
+
+                @can('page.mapping-products')
                 <a href="{{ route('mapping-products.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('mapping-products.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -88,7 +113,9 @@
                     </svg>
                     Mapping Product
                 </a>
+                @endcan
 
+                @can('page.mapping-units')
                 <a href="{{ route('mapping-units.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('mapping-units.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -96,7 +123,9 @@
                     </svg>
                     Mapping Unit
                 </a>
+                @endcan
 
+                @can('page.coretax-item-codes')
                 <a href="{{ route('coretax-item-codes.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('coretax-item-codes.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -104,7 +133,9 @@
                     </svg>
                     Kode Barang/Jasa
                 </a>
+                @endcan
 
+                @can('page.coretax-keywords')
                 <a href="{{ route('coretax-keywords.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('coretax-keywords.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -112,12 +143,14 @@
                     </svg>
                     Kata Kunci Coretax
                 </a>
+                @endcan
             </div>
 
             {{-- Penerimaan Barang --}}
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">Penerimaan Barang</p>
 
+                @can('page.receive-items')
                 <a href="{{ route('receive-items.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('receive-items.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -125,12 +158,14 @@
                     </svg>
                     Terima Barang
                 </a>
+                @endcan
             </div>
 
             {{-- Olah Data --}}
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">Olah Data</p>
 
+                @can('page.olah-data')
                 <a href="{{ route('olah-data.perubahan-data-internal') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('olah-data.perubahan-data-internal') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -138,7 +173,9 @@
                     </svg>
                     Perubahan Data Internal
                 </a>
+                @endcan
 
+                @can('page.olah-data')
                 <a href="{{ route('olah-data.data-external-tidak-sama') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('olah-data.data-external-tidak-sama') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -146,7 +183,9 @@
                     </svg>
                     Data External Tidak Sama
                 </a>
+                @endcan
 
+                @can('page.olah-data')
                 <a href="{{ route('olah-data.rekonsiliasi-harian-internal') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('olah-data.rekonsiliasi-harian-internal') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -154,12 +193,14 @@
                     </svg>
                     Rekonsiliasi Harian Internal
                 </a>
+                @endcan
             </div>
 
             {{-- Tax --}}
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">Tax</p>
 
+                @can('page.tax')
                 <a href="{{ route('tax.download-xml-external') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('tax.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -167,12 +208,14 @@
                     </svg>
                     Download Xml External
                 </a>
+                @endcan
             </div>
 
             {{-- Piutang --}}
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">Piutang</p>
 
+                @can('page.invoices')
                 <a href="{{ route('invoices.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs(['invoices.index', 'invoices.create', 'invoices.edit']) ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -180,7 +223,9 @@
                     </svg>
                     Invoice
                 </a>
+                @endcan
 
+                @can('page.invoices')
                 <a href="{{ route('invoices.outstanding') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('invoices.outstanding') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -188,7 +233,9 @@
                     </svg>
                     Outstanding
                 </a>
+                @endcan
 
+                @can('page.invoices')
                 <a href="{{ route('invoices.anomali') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('invoices.anomali') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -196,12 +243,24 @@
                     </svg>
                     Anomali Piutang
                 </a>
+                @endcan
+
+                @can('page.pelunasan-dbm')
+                <a href="{{ route('pelunasan-dbm.index') }}"
+                   class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('pelunasan-dbm.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
+                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" />
+                    </svg>
+                    Pelunasan Finance AR (DBM)
+                </a>
+                @endcan
             </div>
 
             {{-- Pembayaran --}}
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">Pembayaran</p>
 
+                @can('page.payments')
                 <a href="{{ route('payments.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('payments.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -209,12 +268,14 @@
                     </svg>
                     Payment
                 </a>
+                @endcan
             </div>
 
             {{-- Bank --}}
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">Bank</p>
 
+                @can('page.bank-transactions')
                 <a href="{{ route('bank-transactions.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('bank-transactions.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -222,7 +283,9 @@
                     </svg>
                     Rekening Koran
                 </a>
+                @endcan
 
+                @can('page.reconciliations')
                 <a href="{{ route('reconciliations.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('reconciliations.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -230,12 +293,14 @@
                     </svg>
                     Rekonsiliasi
                 </a>
+                @endcan
             </div>
 
             {{-- Collection --}}
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">Collection</p>
 
+                @can('page.collection')
                 <a href="{{ route('collection.dashboard') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('collection.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -243,12 +308,14 @@
                     </svg>
                     Collection
                 </a>
+                @endcan
             </div>
 
             {{-- Laporan --}}
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">Laporan</p>
 
+                @can('page.reports')
                 <a href="{{ route('reports.aging') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('reports.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -256,12 +323,14 @@
                     </svg>
                     Reports
                 </a>
+                @endcan
             </div>
 
             {{-- System --}}
             <div class="pt-4">
                 <p class="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-tertiary">System</p>
 
+                @can('page.payment-terms')
                 <a href="{{ route('payment-terms.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('payment-terms.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -269,7 +338,9 @@
                     </svg>
                     Payment Term
                 </a>
+                @endcan
 
+                @can('page.bank-accounts')
                 <a href="{{ route('bank-accounts.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('bank-accounts.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
                     <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -277,6 +348,7 @@
                     </svg>
                     Bank Account
                 </a>
+                @endcan
 
                 @if(auth()->user()->hasRole('super_admin'))
                 <a href="{{ route('settings.index') }}"

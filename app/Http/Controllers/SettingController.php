@@ -31,14 +31,25 @@ class SettingController extends Controller
             'dp_account_id' => 'nullable|string|max:50',
             'seller_tin' => 'nullable|string|max:50',
             'coretax_unit_default' => 'nullable|string|max:50',
+            'pelunasan_bank_no' => 'nullable|string|max:50',
+            'pelunasan_disc_account' => 'nullable|string|max:50',
+            'pelunasan_payment_method' => 'nullable|string|max:50',
+            'pelunasan_other_income_account' => 'nullable|string|max:50',
+            'pelunasan_titipan_account' => 'nullable|string|max:50',
+            'pelunasan_ar_account' => 'nullable|string|max:50',
             'accurate_host' => 'nullable|string|max:255',
             'accurate_warehouse_name' => 'nullable|string|max:100',
             'accurate_api_token' => 'nullable|string|max:2000',
             'accurate_signature_secret' => 'nullable|string|max:2000',
         ]);
 
+        // Hanya simpan key yang benar-benar dikirim form. Sebelumnya semua key
+        // default ikut ditulis null sehingga nilai pelunasan_* terhapus setiap
+        // kali Settings disimpan.
         foreach (array_keys(Setting::defaults()) as $key) {
-            Setting::put($key, $data[$key] ?? null);
+            if (array_key_exists($key, $data)) {
+                Setting::put($key, $data[$key] ?? null);
+            }
         }
 
         Setting::put('accurate_host', ($data['accurate_host'] ?? '') ?: 'https://zeus.accurate.id');

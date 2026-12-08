@@ -27,6 +27,12 @@ class Setting extends Model
             'dp_account_id' => '210201',
             'seller_tin' => '0029327129041000',
             'coretax_unit_default' => 'UM.0022',
+            'pelunasan_bank_no' => '110201',
+            'pelunasan_disc_account' => '210410',
+            'pelunasan_payment_method' => 'BANK_TRANSFER',
+            'pelunasan_other_income_account' => '710400',
+            'pelunasan_titipan_account' => '210205',
+            'pelunasan_ar_account' => '110301',
         ];
     }
 

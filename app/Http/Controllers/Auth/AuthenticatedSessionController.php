@@ -33,6 +33,18 @@ class AuthenticatedSessionController extends Controller
             ]);
         }
 
+        if (!$user->is_active) {
+            throw ValidationException::withMessages([
+                'email' => 'Akun Anda sedang dinonaktifkan. Hubungi administrator.',
+            ]);
+        }
+
+        if (!$user->canLogin()) {
+            throw ValidationException::withMessages([
+                'email' => 'Group akses Anda sedang dinonaktifkan. Hubungi administrator.',
+            ]);
+        }
+
         Auth::login($user);
         $request->session()->regenerate();
 

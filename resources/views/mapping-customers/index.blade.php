@@ -30,8 +30,31 @@
         <x-alert type="success" class="mb-4">{{ session('success') }}</x-alert>
     @endif
 
+    @if($errors->any())
+        <x-alert type="error" class="mb-4">
+            <ul class="list-disc space-y-1 pl-4">
+                @foreach($errors->all() as $message)
+                    <li>{{ $message }}</li>
+                @endforeach
+            </ul>
+        </x-alert>
+    @endif
+
+    @if(count(session('import_warnings', [])) > 0)
+        <x-alert type="warning" class="mb-4" title="Perlu perhatian ({{ session('import_attention', 0) }} baris)">
+            <ul class="max-h-48 list-disc space-y-1 overflow-auto pl-4 text-xs">
+                @foreach(session('import_warnings', []) as $warning)
+                    <li>{{ $warning }}</li>
+                @endforeach
+            </ul>
+        </x-alert>
+    @endif
+
     <x-alert type="info" class="mb-4">
-        Import <strong>Mapping Customer.xlsx</strong> — kolom ID, Kode Internal, Kode External, Nama Internal, Nama External.
+        Import <strong>Mapping Customer.xlsx</strong> — <strong>baris 1 = header</strong>,
+        <strong>kolom A = Kode Internal</strong>, <strong>kolom B = Kode External</strong>.
+        Nama internal/external diisi otomatis dari master customer; kalau belum ada, nama memakai kode dan
+        baris masuk daftar “Perlu perhatian”. Format lama (kolom Kode Internal/External di posisi lain) tetap dikenali dari nama header.
         Aksi <strong>Edit</strong> / <strong>Hapus</strong> ada di menu titik-tiga pada kolom Aksi.
         @if(isset($matchCount))
             <span class="ml-2 inline-flex flex-wrap gap-1 align-middle">
@@ -44,6 +67,25 @@
         @endif
     </x-alert>
 
+    <x-card class="mb-4">
+        <form method="GET" action="{{ route('mapping-customers.index') }}" class="flex flex-wrap items-end gap-3">
+            <div>
+                <label class="mb-1 block text-xs font-medium text-muted-foreground">Cabang</label>
+                <select name="branch" class="h-9 rounded-md border border-border bg-background px-2 text-sm">
+                    <option value="">Semua</option>
+                    <option value="JKT" @selected(($branchFilter ?? '') === 'JKT')>Jakarta</option>
+                    <option value="SBY" @selected(($branchFilter ?? '') === 'SBY')>Surabaya</option>
+                </select>
+            </div>
+            <div>
+                <label class="mb-1 block text-xs font-medium text-muted-foreground">Cari</label>
+                <input type="text" name="q" value="{{ $search ?? '' }}" placeholder="Kode / nama customer"
+                       class="h-9 min-w-[16rem] rounded-md border border-border bg-background px-2 text-sm">
+            </div>
+            <x-button type="submit" variant="outline" size="sm">Terapkan</x-button>
+        </form>
+    </x-card>
+
     <x-card>
         {{-- Horizontally scrollable data table: card tetap di batas, scroll hanya di wrapper --}}
         <div class="table-container w-full overflow-x-auto overflow-y-hidden">
@@ -52,6 +94,7 @@
                     <tr>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Aksi</th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Status</th>
+                        <th class="h-10 px-2 text-left font-medium text-muted-foreground">Cabang</th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">ID</th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Kode Internal</th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Kode External</th>
@@ -68,6 +111,7 @@
                                         aria-label="Action"
                                         data-id="{{ $row->id }}"
                                         data-source-id="{{ $row->source_id }}"
+                                        data-branch="{{ $row->branch }}"
                                         data-kode-internal="{{ $row->kode_internal }}"
                                         data-kode-external="{{ $row->kode_external }}"
                                         data-nama-internal="{{ $row->nama_internal }}"
@@ -90,6 +134,9 @@
                                     </span>
                                 @endif
                             </td>
+                            <td class="px-2 py-1.5">
+                                <span class="inline-flex items-center rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-foreground">{{ $row->branch ?: 'JKT' }}</span>
+                            </td>
                             <td class="px-2 py-1.5 text-muted-foreground">{{ $row->source_id ?? '-' }}</td>
                             <td class="px-2 py-1.5 text-foreground font-medium">{{ $row->kode_internal }}</td>
                             <td class="px-2 py-1.5 text-foreground">{{ $row->kode_external }}</td>
@@ -99,7 +146,7 @@
                     @empty
                         {{-- Baris empty tanpa colspan: hindari DataTables warning tn/4 --}}
                         <tr class="border-b border-border">
-                            @for($i = 0; $i < 7; $i++)
+                            @for($i = 0; $i < 8; $i++)
                                 <td class="px-2 py-1.5 text-muted-foreground">-</td>
                             @endfor
                         </tr>
@@ -144,7 +191,16 @@
             <form id="mapping_form" method="POST">
                 @csrf
                 <div id="mapping_form_method" class="hidden"></div>
+                <input type="hidden" name="form_mapping_id" id="form_mapping_id" value="">
                 <div class="py-4 space-y-3">
+                    <div>
+                        <label for="form_branch" class="block text-sm font-medium text-muted-foreground mb-1">Cabang</label>
+                        <select name="branch" id="form_branch" required
+                                class="block w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring">
+                            <option value="JKT">Jakarta</option>
+                            <option value="SBY">Surabaya</option>
+                        </select>
+                    </div>
                     <div>
                         <label for="form_source_id" class="block text-sm font-medium text-muted-foreground mb-1">ID <span class="text-tertiary">(opsional)</span></label>
                         <input type="number" name="source_id" id="form_source_id" min="0"
@@ -153,13 +209,17 @@
                     <div>
                         <label for="form_kode_internal" class="block text-sm font-medium text-muted-foreground mb-1">Kode Internal</label>
                         <input type="text" name="kode_internal" id="form_kode_internal" maxlength="100" required
+                               autocomplete="off"
                                class="block w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                        <p id="form_kode_internal_status" class="mt-1 hidden text-xs"></p>
                         <p class="form-error mt-1 text-sm text-destructive hidden"></p>
                     </div>
                     <div>
                         <label for="form_kode_external" class="block text-sm font-medium text-muted-foreground mb-1">Kode External</label>
                         <input type="text" name="kode_external" id="form_kode_external" maxlength="100" required
+                               autocomplete="off"
                                class="block w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                        <p id="form_kode_external_status" class="mt-1 hidden text-xs"></p>
                         <p class="form-error mt-1 text-sm text-destructive hidden"></p>
                     </div>
                     <div>
@@ -210,21 +270,37 @@
     <dialog id="import_modal" class="modal">
         <div class="modal-box">
             <h3 class="font-bold text-lg text-foreground">Import Mapping Customer</h3>
-            <p class="py-2 text-sm text-muted-foreground">Upload file <strong>Mapping Customer.xlsx</strong> (.xlsx/.xls). Kolom: ID, Kode Internal, Kode External, Nama Internal, Nama External.</p>
+            <p class="py-2 text-sm text-muted-foreground">
+                Upload file <strong>.xlsx/.xls</strong>. Baris 1 = header,
+                <strong>kolom A = Kode Internal</strong>, <strong>kolom B = Kode External</strong>.
+                Nama internal/external diambil otomatis dari master customer, jadi tidak perlu diisi di file.
+                Baris tanpa master customer tetap masuk dan muncul di daftar “Perlu perhatian”.
+            </p>
 
             <form action="{{ route('mapping-customers.import') }}" method="POST" enctype="multipart/form-data">
                 @csrf
-                <div class="py-4">
-                    <label for="file" class="block text-sm font-medium text-muted-foreground mb-2">File Excel</label>
-                    <input type="file"
-                           id="file"
-                           name="file"
-                           accept=".xlsx,.xls"
-                           required
-                           class="block w-full text-sm text-muted-foreground file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-primary file:text-primary-foreground hover:file:bg-primary/90 cursor-pointer" />
-                    @error('file')
-                        <p class="mt-2 text-sm text-destructive">{{ $message }}</p>
-                    @enderror
+                <div class="py-4 space-y-3">
+                    <div>
+                        <label for="import_branch" class="block text-sm font-medium text-muted-foreground mb-1">Cabang Tujuan</label>
+                        <select name="branch" id="import_branch"
+                                class="block w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground">
+                            <option value="JKT">Jakarta</option>
+                            <option value="SBY">Surabaya</option>
+                        </select>
+                        <p class="mt-1 text-xs text-tertiary">Dipakai bila file tidak punya kolom Cabang.</p>
+                    </div>
+                    <div>
+                        <label for="file" class="block text-sm font-medium text-muted-foreground mb-2">File Excel</label>
+                        <input type="file"
+                               id="file"
+                               name="file"
+                               accept=".xlsx,.xls"
+                               required
+                               class="block w-full text-sm text-muted-foreground file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-primary file:text-primary-foreground hover:file:bg-primary/90 cursor-pointer" />
+                        @error('file')
+                            <p class="mt-2 text-sm text-destructive">{{ $message }}</p>
+                        @enderror
+                    </div>
                 </div>
                 <div class="modal-action">
                     <button type="submit" class="btn btn-primary">Upload & Import</button>
@@ -262,13 +338,156 @@
     <script>
         var actionRow = null;
 
+        // ---- Auto-fill nama customer dari master berdasarkan kode ----
+        var MAPPING_LOOKUP = {
+            url: @json(route('mapping-customers.lookup')),
+            timer: { internal: null, external: null },
+            lastCode: { internal: null, external: null }
+        };
+
+        @php
+            $mappingOldInput = $errors->any() ? [
+                'id' => old('form_mapping_id'),
+                'action' => old('_method') === 'PUT' ? 'update' : 'store',
+                'branch' => old('branch'),
+                'source_id' => old('source_id'),
+                'kode_internal' => old('kode_internal'),
+                'kode_external' => old('kode_external'),
+                'nama_internal' => old('nama_internal'),
+                'nama_external' => old('nama_external'),
+            ] : null;
+        @endphp
+        var MAPPING_OLD_INPUT = @json($mappingOldInput);
+
+        function mappingElements(source) {
+            return {
+                code: document.getElementById('form_kode_' + source),
+                name: document.getElementById('form_nama_' + source),
+                status: document.getElementById('form_kode_' + source + '_status')
+            };
+        }
+
+        function mappingStatus(source, state, text) {
+            var el = mappingElements(source).status;
+            if (!el) return;
+
+            el.classList.remove('hidden', 'text-success', 'text-destructive', 'text-tertiary');
+
+            if (!text) {
+                el.textContent = '';
+                el.classList.add('hidden');
+                return;
+            }
+
+            el.textContent = text;
+            el.classList.add(state === 'ok' ? 'text-success' : (state === 'error' ? 'text-destructive' : 'text-tertiary'));
+        }
+
+        async function mappingLookupCode(source) {
+            var els = mappingElements(source);
+            if (!els.code) return;
+
+            var code = (els.code.value || '').trim();
+
+            if (code === '') {
+                if (MAPPING_LOOKUP.lastCode[source] !== null) {
+                    els.name.value = '';
+                }
+                MAPPING_LOOKUP.lastCode[source] = '';
+                mappingStatus(source, 'muted', '');
+                return;
+            }
+
+            if (code === MAPPING_LOOKUP.lastCode[source] && (els.name.value || '') !== '') {
+                return;
+            }
+
+            mappingStatus(source, 'muted', 'Mencari nama customer ' + source + '...');
+
+            try {
+                var url = MAPPING_LOOKUP.url
+                    + '?source=' + encodeURIComponent(source)
+                    + '&code=' + encodeURIComponent(code);
+
+                var response = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                var data = {};
+
+                try { data = await response.json(); } catch (e) { /* ignore */ }
+
+                if (!response.ok) {
+                    throw new Error(data.message || ('HTTP ' + response.status));
+                }
+
+                // Kode berubah lagi saat menunggu respons: abaikan hasil lama.
+                if ((els.code.value || '').trim() !== code) {
+                    return;
+                }
+
+                MAPPING_LOOKUP.lastCode[source] = code;
+
+                if (data.found) {
+                    els.name.value = data.name || '';
+                    mappingStatus(source, 'ok', '✓ ' + (data.name || code));
+                } else {
+                    els.name.value = '';
+                    mappingStatus(source, 'error', 'Kode tidak ditemukan di customer ' + source + '.');
+                }
+            } catch (error) {
+                MAPPING_LOOKUP.lastCode[source] = null;
+                mappingStatus(source, 'error', 'Gagal memeriksa kode. Coba lagi.');
+            }
+        }
+
+        function mappingScheduleLookup(source) {
+            var els = mappingElements(source);
+            if (!els.code) return;
+
+            var code = (els.code.value || '').trim();
+
+            if (MAPPING_LOOKUP.lastCode[source] !== null && code !== MAPPING_LOOKUP.lastCode[source]) {
+                els.name.value = '';
+                mappingStatus(source, 'muted', '');
+            }
+
+            clearTimeout(MAPPING_LOOKUP.timer[source]);
+            MAPPING_LOOKUP.timer[source] = setTimeout(function() {
+                mappingLookupCode(source);
+            }, 350);
+        }
+
+        function mappingFlushLookup(source) {
+            clearTimeout(MAPPING_LOOKUP.timer[source]);
+            mappingLookupCode(source);
+        }
+
+        function mappingResetLookups() {
+            ['internal', 'external'].forEach(function(source) {
+                clearTimeout(MAPPING_LOOKUP.timer[source]);
+                MAPPING_LOOKUP.lastCode[source] = null;
+                mappingStatus(source, 'muted', '');
+            });
+        }
+
+        function mappingBindAutofill() {
+            ['internal', 'external'].forEach(function(source) {
+                var els = mappingElements(source);
+                if (!els.code) return;
+
+                els.code.addEventListener('input', function() { mappingScheduleLookup(source); });
+                els.code.addEventListener('change', function() { mappingScheduleLookup(source); });
+                els.code.addEventListener('blur', function() { mappingFlushLookup(source); });
+            });
+        }
+
         function openCreateModal() {
             var form = document.getElementById('mapping_form');
             form.reset();
             form.action = @json(route('mapping-customers.store'));
             document.getElementById('mapping_form_method').innerHTML = '';
             document.getElementById('mapping_form_title').textContent = 'Tambah Mapping';
+            document.getElementById('form_mapping_id').value = '';
             clearFormErrors();
+            mappingResetLookups();
             document.getElementById('mapping_form_modal').showModal();
         }
 
@@ -276,6 +495,7 @@
             actionRow = {
                 id: btn.getAttribute('data-id'),
                 source_id: btn.getAttribute('data-source-id'),
+                branch: btn.getAttribute('data-branch'),
                 kode_internal: btn.getAttribute('data-kode-internal'),
                 kode_external: btn.getAttribute('data-kode-external'),
                 nama_internal: btn.getAttribute('data-nama-internal'),
@@ -321,12 +541,20 @@
             document.getElementById('mapping_form_method').innerHTML = '<input type="hidden" name="_method" value="PUT">';
             document.getElementById('mapping_form_title').textContent = 'Edit Mapping';
             clearFormErrors();
+            mappingResetLookups();
 
+            document.getElementById('form_mapping_id').value = row.id || '';
             document.getElementById('form_source_id').value = row.source_id || '';
+            document.getElementById('form_branch').value = row.branch || 'JKT';
             document.getElementById('form_kode_internal').value = row.kode_internal || '';
             document.getElementById('form_kode_external').value = row.kode_external || '';
             document.getElementById('form_nama_internal').value = row.nama_internal || '';
             document.getElementById('form_nama_external').value = row.nama_external || '';
+
+            // Kode yang sudah tersimpan tidak perlu dicek ulang saat modal dibuka;
+            // pengecekan berjalan hanya kalau kode diubah.
+            MAPPING_LOOKUP.lastCode.internal = row.kode_internal || null;
+            MAPPING_LOOKUP.lastCode.external = row.kode_external || null;
 
             document.getElementById('mapping_form_modal').showModal();
         }
@@ -344,7 +572,43 @@
             document.getElementById('delete_mapping_modal').showModal();
         }
 
+        function reopenMappingFormAfterError() {
+            if (!MAPPING_OLD_INPUT || !MAPPING_OLD_INPUT.kode_internal) {
+                return;
+            }
+
+            var old = MAPPING_OLD_INPUT;
+            var isUpdate = old.action === 'update' && old.id;
+
+            var form = document.getElementById('mapping_form');
+            form.reset();
+            form.action = isUpdate
+                ? @json(route('mapping-customers.update', ['mappingCustomer' => '__ID__'])).replace('__ID__', old.id)
+                : @json(route('mapping-customers.store'));
+
+            document.getElementById('mapping_form_method').innerHTML = isUpdate
+                ? '<input type="hidden" name="_method" value="PUT">'
+                : '';
+            document.getElementById('mapping_form_title').textContent = isUpdate ? 'Edit Mapping' : 'Tambah Mapping';
+            document.getElementById('form_mapping_id').value = isUpdate ? old.id : '';
+            document.getElementById('form_source_id').value = old.source_id || '';
+            document.getElementById('form_branch').value = old.branch || 'JKT';
+            document.getElementById('form_kode_internal').value = old.kode_internal || '';
+            document.getElementById('form_kode_external').value = old.kode_external || '';
+            document.getElementById('form_nama_internal').value = old.nama_internal || '';
+            document.getElementById('form_nama_external').value = old.nama_external || '';
+
+            mappingResetLookups();
+            MAPPING_LOOKUP.lastCode.internal = old.kode_internal || null;
+            MAPPING_LOOKUP.lastCode.external = old.kode_external || null;
+
+            document.getElementById('mapping_form_modal').showModal();
+        }
+
         document.addEventListener('DOMContentLoaded', function() {
+            mappingBindAutofill();
+            reopenMappingFormAfterError();
+
             document.addEventListener('click', function(e) {
                 var btn = e.target.closest('[data-id][onclick*="openActionMenu"]');
                 if (btn) {

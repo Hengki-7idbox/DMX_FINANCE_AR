@@ -13,6 +13,12 @@
                 </svg>
                 Import Customer
             </x-button>
+            <x-button variant="outline" onclick="openXmlImport()">
+                <svg class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M9 19l3 3m0 0l3-3m-3 3V10" />
+                </svg>
+                Import XML
+            </x-button>
             <x-button variant="outline" onclick="document.getElementById('import_tax_modal').showModal()">
                 <svg class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -161,6 +167,120 @@
         </form>
     </dialog>
 
+    {{-- Import XML Modal --}}
+    <dialog id="import_xml_modal" class="modal">
+        <div class="modal-box max-w-2xl">
+            <h3 class="font-bold text-lg text-foreground">
+                Import Customer dari XML {{ $tab === 'external' ? 'External' : 'Internal' }}
+            </h3>
+
+            <div id="xml_step_form">
+                <p class="py-2 text-sm text-muted-foreground">
+                    Upload file XML customer hasil export Accurate. Data yang berbeda akan
+                    <strong>ditimpa dengan data XML</strong>; customer yang tidak ada di XML tidak dihapus.
+                </p>
+
+                <div class="py-2">
+                    <label for="xml_file" class="block text-sm font-medium text-muted-foreground mb-2">File XML</label>
+                    <input type="file"
+                           id="xml_file"
+                           accept=".xml,application/xml,text/xml"
+                           class="block w-full text-sm text-muted-foreground file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-primary file:text-primary-foreground hover:file:bg-primary/90 cursor-pointer" />
+                    <p class="mt-3 text-xs text-tertiary">
+                        Tab aktif: <strong>{{ strtoupper($tab) }}</strong>.
+                        Contoh file: <code>Customer {{ $tab === 'external' ? 'External' : 'Internal' }} - JKT.xml</code>.
+                    </p>
+                </div>
+
+                <div class="modal-action">
+                    <button type="button" class="btn btn-primary" id="xml_start_btn">Upload &amp; Import</button>
+                    <button type="button" class="btn btn-ghost" onclick="closeXmlImport()">Batal</button>
+                </div>
+            </div>
+
+            <div id="xml_step_progress" class="hidden">
+                <div class="flex items-center justify-between text-sm text-muted-foreground">
+                    <span id="xml_phase">Mengunggah file...</span>
+                    <span id="xml_percent" class="font-medium text-foreground">0%</span>
+                </div>
+                <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-accent">
+                    <div id="xml_bar" class="h-full w-0 rounded-full bg-primary transition-all duration-150"></div>
+                </div>
+                <p class="mt-2 text-xs text-tertiary">
+                    Jangan tutup jendela ini sampai proses selesai. Import bersifat idempotent,
+                    jadi aman diulang bila terputus.
+                </p>
+
+                <div class="mt-4 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Dibuat</div>
+                        <div id="xml_count_created" class="text-lg font-semibold text-foreground">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Diperbarui</div>
+                        <div id="xml_count_updated" class="text-lg font-semibold text-foreground">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Tidak berubah</div>
+                        <div id="xml_count_unchanged" class="text-lg font-semibold text-foreground">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Dilewati</div>
+                        <div id="xml_count_skipped" class="text-lg font-semibold text-foreground">0</div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="xml_step_result" class="hidden">
+                <div id="xml_result_alert" class="mt-2 rounded-lg border p-3 text-sm"></div>
+
+                <p id="xml_result_file" class="mt-3 text-xs text-muted-foreground"></p>
+
+                <div class="mt-3 grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Dibuat</div>
+                        <div id="xml_result_created" class="text-lg font-semibold text-foreground">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Diperbarui</div>
+                        <div id="xml_result_updated" class="text-lg font-semibold text-foreground">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Tidak berubah</div>
+                        <div id="xml_result_unchanged" class="text-lg font-semibold text-foreground">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Dilewati</div>
+                        <div id="xml_result_skipped" class="text-lg font-semibold text-foreground">0</div>
+                    </div>
+                </div>
+
+                <div id="xml_result_warnings_wrap" class="mt-3 hidden rounded-lg border border-warning/30 bg-warning/10 p-3">
+                    <p class="text-sm font-medium text-foreground">Perlu perhatian</p>
+                    <ul id="xml_result_warnings" class="mt-1 max-h-40 list-disc space-y-1 overflow-auto pl-4 text-xs text-muted-foreground"></ul>
+                </div>
+
+                <div class="modal-action">
+                    <button type="button" class="btn btn-primary" onclick="window.location.reload()">Muat ulang data</button>
+                    <button type="button" class="btn btn-ghost" onclick="closeXmlImport()">Tutup</button>
+                </div>
+            </div>
+
+            <div id="xml_step_error" class="hidden">
+                <div class="mt-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                    <p id="xml_error_text"></p>
+                </div>
+                <div class="modal-action">
+                    <button type="button" class="btn btn-primary" onclick="resetXmlImport()">Coba lagi</button>
+                    <button type="button" class="btn btn-ghost" onclick="closeXmlImport()">Tutup</button>
+                </div>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop">
+            <button>close</button>
+        </form>
+    </dialog>
+
     {{-- Import NPWP Modal --}}
     <dialog id="import_tax_modal" class="modal">
         <div class="modal-box">
@@ -272,6 +392,306 @@
             document.getElementById('delete-form').action = url;
             document.getElementById('delete_modal').showModal();
         }
+
+        // ---- Import Customer dari XML ----
+        var XML_IMPORT = {
+            initUrl: @json(route('customers.import-xml.init')),
+            chunkUrl: @json(route('customers.import-xml.chunk')),
+            finishUrl: @json(route('customers.import-xml.finish')),
+            sourceType: @json($tab),
+            token: null,
+            busy: false
+        };
+
+        function xmlModal() {
+            return document.getElementById('import_xml_modal');
+        }
+
+        function xmlCsrf() {
+            var meta = document.querySelector('meta[name="csrf-token"]');
+
+            return meta ? meta.getAttribute('content') : '';
+        }
+
+        function xmlShowStep(step) {
+            ['form', 'progress', 'result', 'error'].forEach(function (name) {
+                var el = document.getElementById('xml_step_' + name);
+                if (el) {
+                    el.classList.toggle('hidden', name !== step);
+                }
+            });
+        }
+
+        function xmlSetBusy(busy) {
+            XML_IMPORT.busy = busy;
+
+            var backdrop = document.querySelector('#import_xml_modal > form.modal-backdrop');
+            if (backdrop) {
+                backdrop.style.display = busy ? 'none' : '';
+            }
+        }
+
+        function xmlProgress(percent, phase) {
+            percent = Math.max(0, Math.min(100, Math.round(percent)));
+
+            var bar = document.getElementById('xml_bar');
+            var label = document.getElementById('xml_percent');
+            var phaseEl = document.getElementById('xml_phase');
+
+            if (bar) { bar.style.width = percent + '%'; }
+            if (label) { label.textContent = percent + '%'; }
+            if (phaseEl && phase) { phaseEl.textContent = phase; }
+        }
+
+        function xmlCounts(counts) {
+            counts = counts || {};
+
+            var map = {
+                created: 'xml_count_created',
+                updated: 'xml_count_updated',
+                unchanged: 'xml_count_unchanged',
+                skipped: 'xml_count_skipped'
+            };
+
+            Object.keys(map).forEach(function (key) {
+                var el = document.getElementById(map[key]);
+                if (el) { el.textContent = counts[key] || 0; }
+            });
+        }
+
+        function xmlFail(message) {
+            var el = document.getElementById('xml_error_text');
+            if (el) {
+                el.textContent = message + ' Data yang sudah diproses tetap tersimpan; aman mengulang file yang sama.';
+            }
+            xmlShowStep('error');
+        }
+
+        function resetXmlImport() {
+            XML_IMPORT.token = null;
+
+            var file = document.getElementById('xml_file');
+            if (file) { file.value = ''; }
+
+            xmlCounts({});
+            xmlProgress(0, 'Mengunggah file...');
+            xmlShowStep('form');
+        }
+
+        function openXmlImport() {
+            resetXmlImport();
+            xmlModal().showModal();
+        }
+
+        function closeXmlImport() {
+            if (XML_IMPORT.busy) {
+                return;
+            }
+
+            xmlModal().close();
+            resetXmlImport();
+        }
+
+        function xmlUploadInit(formData, onProgress) {
+            return new Promise(function (resolve, reject) {
+                var xhr = new XMLHttpRequest();
+                xhr.open('POST', XML_IMPORT.initUrl);
+                xhr.setRequestHeader('X-CSRF-TOKEN', xmlCsrf());
+                xhr.setRequestHeader('Accept', 'application/json');
+
+                xhr.upload.onprogress = function (event) {
+                    if (event.lengthComputable && onProgress) {
+                        onProgress(event.loaded / event.total);
+                    }
+                };
+
+                xhr.onload = function () {
+                    var data = {};
+                    try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) { /* ignore */ }
+
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                        resolve(data);
+                    } else {
+                        reject(new Error(data.message || ('Upload gagal (HTTP ' + xhr.status + ').')));
+                    }
+                };
+
+                xhr.onerror = function () {
+                    reject(new Error('Tidak bisa menghubungi server.'));
+                };
+
+                xhr.send(formData);
+            });
+        }
+
+        async function xmlPost(url, payload) {
+            var response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': xmlCsrf()
+                },
+                body: JSON.stringify(payload)
+            });
+
+            var data = {};
+            try { data = await response.json(); } catch (e) { /* ignore */ }
+
+            if (!response.ok) {
+                throw new Error(data.message || ('Permintaan gagal (HTTP ' + response.status + ').'));
+            }
+
+            return data;
+        }
+
+        function xmlShowResult(summary) {
+            var counts = summary.counts || {};
+            var created = counts.created || 0;
+            var updated = counts.updated || 0;
+            var unchanged = counts.unchanged || 0;
+            var skipped = counts.skipped || 0;
+            var changed = created + updated;
+
+            var resultIds = {
+                created: 'xml_result_created',
+                updated: 'xml_result_updated',
+                unchanged: 'xml_result_unchanged',
+                skipped: 'xml_result_skipped'
+            };
+
+            Object.keys(resultIds).forEach(function (key) {
+                var el = document.getElementById(resultIds[key]);
+                if (el) { el.textContent = counts[key] || 0; }
+            });
+
+            var alert = document.getElementById('xml_result_alert');
+            if (alert) {
+                if (changed === 0) {
+                    alert.className = 'mt-2 rounded-lg border p-3 text-sm bg-info/10 text-info border-info/30';
+                    alert.textContent = 'Tidak ada perubahan data. Semua customer di XML sudah sama dengan database.';
+                } else {
+                    alert.className = 'mt-2 rounded-lg border p-3 text-sm bg-success/10 text-success border-success/30';
+                    alert.textContent = 'Import selesai: ' + created + ' data dibuat, ' + updated
+                        + ' diperbarui, ' + unchanged + ' tidak berubah'
+                        + (skipped > 0 ? ', ' + skipped + ' dilewati' : '') + '.';
+                }
+            }
+
+            var fileEl = document.getElementById('xml_result_file');
+            if (fileEl) {
+                fileEl.textContent = 'File: ' + (summary.file_name || '-') + ' • '
+                    + (summary.total || 0) + ' customer dibaca • tab '
+                    + String(summary.source_type || '').toUpperCase();
+            }
+
+            var warnings = (summary.warnings || []).slice();
+            (summary.duplicate_codes || []).forEach(function (code) {
+                warnings.push('Kode ganda di file XML: ' + code);
+            });
+
+            var wrap = document.getElementById('xml_result_warnings_wrap');
+            var list = document.getElementById('xml_result_warnings');
+
+            if (list) { list.innerHTML = ''; }
+
+            if (warnings.length > 0 && wrap && list) {
+                warnings.forEach(function (message) {
+                    var li = document.createElement('li');
+                    li.textContent = message;
+                    list.appendChild(li);
+                });
+                wrap.classList.remove('hidden');
+            } else if (wrap) {
+                wrap.classList.add('hidden');
+            }
+
+            xmlShowStep('result');
+        }
+
+        async function startXmlImport() {
+            var input = document.getElementById('xml_file');
+            if (!input || !input.files || !input.files[0]) {
+                xmlFail('Pilih file XML terlebih dahulu.');
+                return;
+            }
+
+            XML_IMPORT.token = null;
+            xmlCounts({});
+            xmlProgress(2, 'Mengunggah file...');
+            xmlShowStep('progress');
+            xmlSetBusy(true);
+
+            try {
+                var formData = new FormData();
+                formData.append('file', input.files[0]);
+                formData.append('source_type', XML_IMPORT.sourceType);
+
+                var init = await xmlUploadInit(formData, function (ratio) {
+                    xmlProgress(ratio * 8, 'Mengunggah file...');
+                });
+
+                XML_IMPORT.token = init.token;
+
+                if (init.branch_warning) {
+                    var lanjut = window.confirm(init.branch_warning + '\n\nLanjutkan import?');
+                    if (!lanjut) {
+                        if (XML_IMPORT.token) {
+                            await xmlPost(XML_IMPORT.finishUrl, { token: XML_IMPORT.token }).catch(function () {});
+                            XML_IMPORT.token = null;
+                        }
+                        xmlShowStep('form');
+                        xmlProgress(0, 'Mengunggah file...');
+                        return;
+                    }
+                }
+
+                xmlProgress(10, 'Membaca ' + init.total + ' customer...');
+
+                var done = false;
+                while (!done) {
+                    var chunk = await xmlPost(XML_IMPORT.chunkUrl, { token: XML_IMPORT.token });
+                    xmlCounts(chunk.counts);
+
+                    var percent = chunk.total > 0
+                        ? 10 + (chunk.offset / chunk.total) * 88
+                        : 98;
+                    xmlProgress(percent, 'Memproses ' + chunk.offset + ' / ' + chunk.total + ' customer...');
+                    done = !!chunk.done;
+                }
+
+                var summary = await xmlPost(XML_IMPORT.finishUrl, { token: XML_IMPORT.token });
+                XML_IMPORT.token = null;
+
+                xmlProgress(100, 'Selesai');
+                xmlShowResult(summary);
+            } catch (error) {
+                if (XML_IMPORT.token) {
+                    await xmlPost(XML_IMPORT.finishUrl, { token: XML_IMPORT.token }).catch(function () {});
+                    XML_IMPORT.token = null;
+                }
+
+                xmlFail(error && error.message ? error.message : 'Import gagal.');
+            } finally {
+                xmlSetBusy(false);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            var modal = document.getElementById('import_xml_modal');
+            if (modal) {
+                modal.addEventListener('cancel', function (event) {
+                    if (XML_IMPORT.busy) {
+                        event.preventDefault();
+                    }
+                });
+            }
+
+            var startBtn = document.getElementById('xml_start_btn');
+            if (startBtn) {
+                startBtn.addEventListener('click', startXmlImport);
+            }
+        });
     </script>
     @endpush
 </x-layouts.app>

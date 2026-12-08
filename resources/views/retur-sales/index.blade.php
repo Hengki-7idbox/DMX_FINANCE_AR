@@ -27,15 +27,19 @@
             <label for="bulan" class="block text-xs font-medium text-muted-foreground mb-1">Bulan</label>
             <select id="bulan" name="bulan" class="select select-sm">
                 @for($m = 1; $m <= 12; $m++)
-                    <option value="{{ $m }}" {{ (int) request('bulan', now()->month) == $m ? 'selected' : '' }}>{{ str_pad($m, 2, '0', STR_PAD_LEFT) }}</option>
+                    <option value="{{ $m }}" {{ $bulan == $m ? 'selected' : '' }}>{{ str_pad($m, 2, '0', STR_PAD_LEFT) }}</option>
                 @endfor
             </select>
         </div>
         <div>
             <label for="tahun" class="block text-xs font-medium text-muted-foreground mb-1">Tahun</label>
             <select id="tahun" name="tahun" class="select select-sm">
-                @for($y = now()->year - 2; $y <= now()->year + 1; $y++)
-                    <option value="{{ $y }}" {{ (int) request('tahun', now()->year) == $y ? 'selected' : '' }}>{{ $y }}</option>
+                @php
+                    $startYear = min((int) $tahun - 2, now()->year - 2);
+                    $endYear = max((int) $tahun + 1, now()->year + 1);
+                @endphp
+                @for($y = $startYear; $y <= $endYear; $y++)
+                    <option value="{{ $y }}" {{ $tahun == $y ? 'selected' : '' }}>{{ $y }}</option>
                 @endfor
             </select>
         </div>
@@ -69,7 +73,7 @@
                     </tr>
                 </thead>
                 <tbody>
-                    @forelse($returns as $row)
+                    @foreach($returns as $row)
                         <tr class="border-b border-border transition-colors hover:bg-accent/50">
                             <td class="px-2 py-1.5 text-muted-foreground">{{ $row->return_date?->format('d/m/Y') ?? '-' }}</td>
                             <td class="px-2 py-1.5 font-medium text-foreground">{{ $row->return_no }}</td>
@@ -83,11 +87,7 @@
                             <td class="px-2 py-1.5 text-foreground">{{ $row->unit ?? '-' }}</td>
                             <td class="px-2 py-1.5 text-right {{ (float) $row->amount < 0 ? 'text-error' : 'text-foreground' }}">{{ number_format((float) $row->amount, 2, ',', '.') }}</td>
                         </tr>
-                    @empty
-                        <tr class="border-b border-border">
-                            <td colspan="11" class="px-2 py-6 text-center text-muted-foreground">Belum ada data retur. Klik Import Retur.</td>
-                        </tr>
-                    @endforelse
+                    @endforeach
                 </tbody>
             </table>
         </div>
@@ -126,6 +126,8 @@
                 layout: { topStart: 'search', topEnd: 'pageLength', bottomStart: 'info', bottomEnd: 'paging' },
                 language: {
                     search: 'Cari:',
+                    emptyTable: 'Tidak ada data retur untuk filter ini. Jika data belum pernah diimport, klik Import Retur.',
+                    zeroRecords: 'Tidak ada data yang cocok dengan filter.',
                     lengthMenu: 'Tampilkan _MENU_ data',
                     info: 'Menampilkan _START_ - _END_ dari _TOTAL_ data',
                     infoEmpty: 'Tidak ada data',
