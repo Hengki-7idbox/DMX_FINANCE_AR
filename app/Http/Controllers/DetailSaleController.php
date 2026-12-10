@@ -1764,12 +1764,16 @@ class DetailSaleController extends Controller
      */
     public function createExternalDocsBulk(Request $request)
     {
+        // Batasi per request supaya satu panggilan tidak berjalan menit-menitan
+        // (Accurate memproses tiap dokumen berurutan). UI mengirim per 20 dokumen.
         $data = $request->validate([
-            'docs' => ['required', 'array', 'min:1'],
+            'docs' => ['required', 'array', 'min:1', 'max:20'],
             'docs.*' => ['required', 'string', 'max:50'],
             'types' => ['required', 'array', 'min:1'],
             'types.*' => ['required', Rule::in(['so', 'do', 'inv'])],
             'source' => ['nullable', Rule::in(['internal', 'external'])],
+        ], [
+            'docs.max' => 'Maksimal 20 dokumen per request. Kirim bertahap.',
         ]);
 
         $source = $data['source'] ?? 'internal';
@@ -2619,6 +2623,128 @@ class DetailSaleController extends Controller
             'skipped' => $skipped,
             'failed' => $failed,
             'errors' => $errors,
+            'has_more' => $page * $pageSize < $rowCount,
+        ]);
+    }
+
+    /**
+     * Cek massal status SO/DO/INV untuk tab internal, satu halaman per request.
+     *
+     * Hanya membaca daftar dokumen Accurate lalu mencatat keberadaannya di
+     * external_documents untuk nomor yang memang ada di detail_sales internal
+     * pada periode tersebut. Tidak membuat/menghapus dokumen di Accurate dan
+     * tidak mirror invoice ke tab External (itu tugas "Refresh Data").
+     */
+    public function checkExtChunk(Request $request)
+    {
+        $data = $request->validate([
+            'date_from' => ['required', 'date_format:Y-m-d'],
+            'date_to' => ['required', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+            'type' => ['required', Rule::in(['so', 'do', 'inv'])],
+            'page' => ['required', 'integer', 'min:1'],
+        ]);
+
+        $client = new AccurateApiClient();
+        if (! $client->configured()) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'API Token dan Signature Secret Accurate belum diisi di Settings.',
+            ], 422);
+        }
+
+        $type = $data['type'];
+        $page = (int) $data['page'];
+        $pageSize = 100;
+
+        $from = Carbon::createFromFormat('Y-m-d', $data['date_from'])->format('d/m/Y');
+        $to = Carbon::createFromFormat('Y-m-d', $data['date_to'])->format('d/m/Y');
+
+        $result = $client->get('/accurate/api/' . ExternalDocument::MODULES[$type] . '/list.do', [
+            'filter.transDate.op' => 'BETWEEN',
+            'filter.transDate.val[0]' => $from,
+            'filter.transDate.val[1]' => $to,
+            'sp.pageSize' => $pageSize,
+            'sp.page' => $page,
+            'fields' => 'id,number,status',
+        ]);
+
+        if (! $result['ok']) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Gagal mengambil ' . strtoupper($type) . ' halaman ' . $page . ': '
+                    . ($result['message'] ?? 'tidak ada respons.'),
+            ], 422);
+        }
+
+        $rows = $result['body']['d'] ?? [];
+        $rowCount = (int) ($result['body']['sp']['rowCount'] ?? count($rows));
+
+        // Nomor dokumen yang memang tampil di tab internal periode ini.
+        $internalDocs = DetailSale::where('source_type', DetailSale::SOURCE_INTERNAL)
+            ->whereBetween('transaction_date', [$data['date_from'], $data['date_to']])
+            ->distinct()
+            ->pluck('doc_number')
+            ->map(fn ($v) => trim((string) $v))
+            ->filter()
+            ->flip();
+
+        $matched = 0;
+        $created = 0;
+        $updated = 0;
+        $unchanged = 0;
+        $ignored = 0;
+
+        foreach ($rows as $row) {
+            $number = trim((string) ($row['number'] ?? ''));
+            $accurateId = (int) ($row['id'] ?? 0);
+
+            if ($number === '' || $accurateId <= 0) {
+                $ignored++;
+                continue;
+            }
+
+            // Jangan mencatat dokumen yang tidak ada di tab internal periode ini.
+            if (! $internalDocs->has($number)) {
+                $ignored++;
+                continue;
+            }
+
+            $existing = ExternalDocument::withTrashed()
+                ->where('doc_number', $number)
+                ->where('type', $type)
+                ->first();
+
+            // Respons list invoice kadang tidak membawa status; jangan hapus
+            // status lama hanya karena field itu tidak ada.
+            $status = isset($row['status']) ? (string) $row['status'] : null;
+            $statusToSave = $status ?? $existing?->accurate_status;
+
+            $this->storeRefreshedExternal($number, $type, $accurateId, $number, $statusToSave);
+            $matched++;
+
+            if ($existing === null || $existing->trashed()) {
+                $created++;
+            } elseif ((int) $existing->accurate_id !== $accurateId
+                || (string) $existing->accurate_status !== (string) $statusToSave
+                || (string) $existing->accurate_number !== $number) {
+                $updated++;
+            } else {
+                $unchanged++;
+            }
+        }
+
+        return response()->json([
+            'ok' => true,
+            'type' => $type,
+            'page' => $page,
+            'page_size' => $pageSize,
+            'row_count' => $rowCount,
+            'processed' => count($rows),
+            'matched' => $matched,
+            'created' => $created,
+            'updated' => $updated,
+            'unchanged' => $unchanged,
+            'ignored' => $ignored,
             'has_more' => $page * $pageSize < $rowCount,
         ]);
     }

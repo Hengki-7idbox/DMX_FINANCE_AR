@@ -168,6 +168,16 @@
                 </ul>
             </div>
             @endif
+            @if($tab === 'internal')
+            <button type="button" id="check_ext_bulk_btn" onclick="openCheckExtModal()"
+                    title="Cek keberadaan SO/DO/INV di Accurate Online untuk periode yang tampil, lalu perbarui kolom SO EXT/DO EXT/INV EXT"
+                    class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                Cek Status SO/DO/INV
+            </button>
+            @endif
             @php
                 $bulkSource = $tab === 'external' ? 'external' : 'internal';
             @endphp
@@ -627,6 +637,38 @@
         <form method="dialog" class="modal-backdrop"><button>close</button></form>
     </dialog>
 
+    <dialog id="check_ext_modal" class="modal">
+        <div class="modal-box max-w-md">
+            <h3 class="text-lg font-bold text-foreground">Cek Status SO/DO/INV</h3>
+            <p class="py-1 text-sm text-muted-foreground">
+                Membaca daftar <strong>SO</strong>, <strong>DO</strong>, dan <strong>Invoice</strong> dari Accurate
+                untuk periode ini, lalu memperbarui kolom <strong>SO EXT</strong> / <strong>DO EXT</strong> /
+                <strong>INV EXT</strong>. Tidak membuat atau menghapus dokumen.
+            </p>
+            <div class="grid grid-cols-2 gap-3 py-2">
+                <div>
+                    <label for="check_ext_from" class="mb-1 block text-xs font-medium text-muted-foreground">Dari Tanggal</label>
+                    <input type="date" id="check_ext_from"
+                           class="w-full min-h-9 rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring" />
+                </div>
+                <div>
+                    <label for="check_ext_to" class="mb-1 block text-xs font-medium text-muted-foreground">Sampai Tanggal</label>
+                    <input type="date" id="check_ext_to"
+                           class="w-full min-h-9 rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring" />
+                </div>
+            </div>
+            <p class="text-xs text-tertiary">
+                Invoice dengan nomor berbeda (mis. SI.2026.10.xxxx) belum terdeteksi di sini — gunakan ikon cek per baris.
+            </p>
+            <p id="check_ext_error" class="text-sm text-destructive"></p>
+            <div class="modal-action">
+                <button type="button" class="btn btn-ghost" onclick="document.getElementById('check_ext_modal').close()">Batal</button>
+                <button type="button" id="check_ext_submit" class="btn btn-primary" onclick="startCheckExtBulk()">Mulai Cek</button>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button>close</button></form>
+    </dialog>
+
     <dialog id="match_check_modal" class="modal">
         <div class="modal-box max-w-sm">
             <h3 class="text-lg font-bold text-foreground">Cek Dokumen</h3>
@@ -650,8 +692,12 @@
         <div class="modal-box max-w-xl">
             <h3 id="bulk_progress_title" class="text-lg font-bold text-foreground">Bulk Create Dokumen</h3>
             <p id="bulk_progress_text" class="py-1 text-sm text-muted-foreground">Menyiapkan...</p>
+            <div id="bulk_progress_wrap" class="mb-2 h-2 w-full overflow-hidden rounded-full bg-muted" hidden>
+                <div id="bulk_progress_bar" class="h-full w-0 rounded-full bg-primary transition-all duration-300"></div>
+            </div>
             <div id="bulk_progress_list" class="max-h-72 space-y-1 overflow-y-auto rounded-lg border border-border p-2 text-sm"></div>
             <div class="modal-action">
+                <button type="button" id="bulk_progress_stop" class="btn btn-error btn-outline" hidden onclick="cancelBulkCreate()">Stop</button>
                 <button type="button" id="bulk_progress_close" class="btn btn-primary" disabled onclick="closeBulkModal()">Selesai</button>
             </div>
         </div>
@@ -2368,7 +2414,9 @@
             // ==== Bulk create SO / DO / INV untuk baris tab Internal yang dicentang ====
             var BULK_TYPE_LABEL = { so: 'SO', do: 'DO', inv: 'INV', chain: 'SO \u2192 DO \u2192 INV' };
             var BULK_TYPE_SEQ = { so: ['so'], do: ['do'], inv: ['inv'], chain: ['so', 'do', 'inv'] };
+            var BULK_CREATE_CHUNK = 20;
             var bulkRunning = false;
+            var bulkCancelRequested = false;
 
             function bulkSelectedDocs() {
                 var api = filterTable;
@@ -2398,6 +2446,26 @@
             window.closeBulkModal = function () {
                 var dlg = document.getElementById('bulk_progress_modal');
                 if (dlg && dlg.open) dlg.close();
+
+                var wrap = document.getElementById('bulk_progress_wrap');
+                if (wrap) wrap.hidden = true;
+                var bar = document.getElementById('bulk_progress_bar');
+                if (bar) bar.style.width = '0%';
+                var stopBtn = document.getElementById('bulk_progress_stop');
+                if (stopBtn) {
+                    stopBtn.hidden = true;
+                    stopBtn.disabled = false;
+                    stopBtn.textContent = 'Stop';
+                }
+            };
+
+            window.cancelBulkCreate = function () {
+                bulkCancelRequested = true;
+                var stopBtn = document.getElementById('bulk_progress_stop');
+                if (stopBtn) {
+                    stopBtn.disabled = true;
+                    stopBtn.textContent = 'Menghentikan...';
+                }
             };
 
             function bulkCreateExt(kind, source) {
@@ -2422,128 +2490,201 @@
             function runBulkCreate(docs, types, label, source) {
                 source = source || 'internal';
                 bulkRunning = true;
+                bulkCancelRequested = false;
                 var dlg = document.getElementById('bulk_progress_modal');
                 var list = document.getElementById('bulk_progress_list');
                 var title = document.getElementById('bulk_progress_title');
                 var text = document.getElementById('bulk_progress_text');
                 var closeBtn = document.getElementById('bulk_progress_close');
+                var stopBtn = document.getElementById('bulk_progress_stop');
+                var wrap = document.getElementById('bulk_progress_wrap');
+                var bar = document.getElementById('bulk_progress_bar');
 
                 list.innerHTML = '';
                 title.textContent = 'Bulk Create ' + label;
                 text.textContent = 'Menyiapkan ' + docs.length + ' dokumen...';
                 closeBtn.disabled = true;
                 closeBtn.textContent = 'Selesai';
+                if (wrap) wrap.hidden = false;
+                if (bar) bar.style.width = '0%';
+                if (stopBtn) {
+                    stopBtn.hidden = false;
+                    stopBtn.disabled = false;
+                    stopBtn.textContent = 'Stop';
+                }
                 if (dlg && !dlg.open) dlg.showModal();
 
                 var ok = 0, skipped = 0, failed = 0;
                 var unitIssueFail = null;
                 var timings = {};
                 var current = docs.slice();
-                var stageStart = 0;
+                var stopped = false;
+                var stageLabel = '';
                 var stageText = '';
+                var stageStart = 0;
+                var stageDone = 0;
+                var stageTotal = 0;
+
+                function stageLine() {
+                    var sec = Math.round((Date.now() - stageStart) / 1000);
+                    var pct = stageTotal ? Math.round((stageDone / stageTotal) * 100) : 0;
+                    return stageText + ': ' + stageDone + '/' + stageTotal + ' dokumen (' + pct + '%) \u2014 ' + sec + ' dtk';
+                }
+
                 var stageTimer = setInterval(function () {
                     if (!stageText) return;
-                    var sec = Math.round((Date.now() - stageStart) / 1000);
-                    text.textContent = stageText + ' (' + sec + ' dtk)';
+                    text.textContent = stageLine();
                 }, 1000);
 
-                // Satu request per tahap (SO -> DO -> INV). Hanya dokumen yang berhasil
-                // di tahap sebelumnya yang dilanjutkan, jadi dokumen gagal tidak
-                // dipaksakan ke tahap berikutnya.
-                function runStage(i) {
-                    if (i >= types.length || !current.length) return Promise.resolve();
+                function markChunkFailed(chunkDocs, reason) {
+                    chunkDocs.forEach(function (doc) {
+                        failed++;
+                        bulkAddResult('\u274c', doc + ' ' + stageLabel + ': ' + reason);
+                    });
+                }
+
+                // Kirim per BULK_CREATE_CHUNK dokumen supaya satu request tidak
+                // berjalan menit-menitan (server dev hanya satu worker).
+                async function runStage(i) {
+                    if (i >= types.length || !current.length || stopped) return;
 
                     var type = types[i];
-                    var stageLabel = type.toUpperCase();
-                    stageText = 'Tahap ' + (i + 1) + '/' + types.length + ' \u2014 ' + stageLabel
-                        + ' untuk ' + current.length + ' dokumen';
+                    stageLabel = type.toUpperCase();
+                    stageText = (types.length > 1 ? 'Tahap ' + (i + 1) + '/' + types.length + ' \u2014 ' : '')
+                        + stageLabel;
                     stageStart = Date.now();
-                    text.textContent = stageText + '...';
+                    stageDone = 0;
+                    stageTotal = current.length;
+                    text.textContent = stageLine();
+                    if (bar) bar.style.width = '0%';
 
-                    return fetch(CREATE_EXT_BULK_URL, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'application/json',
-                            'X-Requested-With': 'XMLHttpRequest',
-                            'X-CSRF-TOKEN': EXPORT_XML_CSRF
-                        },
-                        body: JSON.stringify({ docs: current, types: [type], source: source })
-                    })
-                        .then(function (res) {
-                            return res.json().then(function (j) { return { ok: res.ok, body: j }; });
-                        })
-                        .then(function (r) {
-                            if (!r.ok || !r.body || !r.body.ok) {
-                                var reason = (r.body && r.body.message) || 'Gagal menghubungi server.';
-                                current.forEach(function (doc) {
-                                    failed++;
-                                    bulkAddResult('\u274c', doc + ' ' + stageLabel + ': ' + reason);
-                                });
-                                current = [];
-                                return;
-                            }
+                    var next = [];
+                    var stageFailed = false;
 
-                            timings[type] = r.body.timings ? r.body.timings[type] : null;
+                    for (var start = 0; start < current.length; start += BULK_CREATE_CHUNK) {
+                        if (bulkCancelRequested) {
+                            stopped = true;
+                            break;
+                        }
 
-                            var next = [];
-                            (r.body.results || []).forEach(function (item) {
-                                if (item.ok) {
-                                    if (item.already) {
-                                        skipped++;
-                                        bulkAddResult('\u23ed', item.doc + ' ' + stageLabel + ': sudah ada (' + item.number + ')');
-                                    } else {
-                                        ok++;
-                                        bulkAddResult('\u2705', item.doc + ' ' + stageLabel + ': ' + (item.number || '') + ' dibuat');
-                                    }
+                        var chunkDocs = current.slice(start, start + BULK_CREATE_CHUNK);
+                        var body = null;
+                        var requestOk = false;
 
-                                    (item.notes || []).forEach(function (n) {
-                                        bulkAddResult('\u2022', n);
-                                    });
+                        try {
+                            var res = await fetch(CREATE_EXT_BULK_URL, {
+                                method: 'POST',
+                                headers: {
+                                    'Content-Type': 'application/json',
+                                    'Accept': 'application/json',
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                    'X-CSRF-TOKEN': EXPORT_XML_CSRF
+                                },
+                                body: JSON.stringify({ docs: chunkDocs, types: [type], source: source })
+                            });
+                            body = await res.json();
+                            requestOk = res.ok && body && body.ok;
+                        } catch (e) {
+                            body = null;
+                            requestOk = false;
+                        }
 
-                                    next.push(item.doc);
-                                    markExtDocState(item.doc, type, true);
+                        if (!requestOk) {
+                            markChunkFailed(chunkDocs, (body && body.message) || 'Gagal menghubungi server.');
+                            stageFailed = true;
+                            break;
+                        }
+
+                        timings[type] = (timings[type] || 0) + Number((body.timings && body.timings[type]) || 0);
+
+                        var results = body.results || [];
+                        var returned = {};
+
+                        results.forEach(function (item) {
+                            returned[item.doc] = true;
+
+                            if (item.ok) {
+                                if (item.already) {
+                                    skipped++;
+                                    bulkAddResult('\u23ed', item.doc + ' ' + stageLabel + ': sudah ada (' + item.number + ')');
                                 } else {
-                                    failed++;
-                                    bulkAddResult('\u274c', item.doc + ' ' + stageLabel + ': ' + (item.message || 'gagal'));
-
-                                    if (item.unit_issues && item.unit_issues.length && !unitIssueFail) {
-                                        unitIssueFail = { doc: item.doc, type: type, issues: item.unit_issues };
-                                    }
+                                    ok++;
+                                    bulkAddResult('\u2705', item.doc + ' ' + stageLabel + ': ' + (item.number || '') + ' dibuat');
                                 }
-                            });
 
-                            current = next;
-                        })
-                        .catch(function () {
-                            var reason = 'Gagal menghubungi server.';
-                            current.forEach(function (doc) {
+                                (item.notes || []).forEach(function (n) {
+                                    bulkAddResult('\u2022', n);
+                                });
+
+                                next.push(item.doc);
+                                markExtDocState(item.doc, type, true);
+                            } else {
                                 failed++;
-                                bulkAddResult('\u274c', doc + ' ' + stageLabel + ': ' + reason);
-                            });
-                            current = [];
-                        })
-                        .then(function () { return runStage(i + 1); });
+                                bulkAddResult('\u274c', item.doc + ' ' + stageLabel + ': ' + (item.message || 'gagal'));
+
+                                if (item.unit_issues && item.unit_issues.length && !unitIssueFail) {
+                                    unitIssueFail = { doc: item.doc, type: type, issues: item.unit_issues };
+                                }
+                            }
+                        });
+
+                        // Dokumen yang tidak muncul di respons dihitung gagal agar tidak hilang.
+                        chunkDocs.forEach(function (doc) {
+                            if (!returned[doc]) {
+                                failed++;
+                                bulkAddResult('\u274c', doc + ' ' + stageLabel + ': respons Accurate tidak memuat dokumen ini.');
+                            }
+                        });
+
+                        stageDone += chunkDocs.length;
+                        if (bar) bar.style.width = Math.round((stageDone / stageTotal) * 100) + '%';
+                        text.textContent = stageLine();
+
+                        if (bulkCancelRequested) {
+                            stopped = true;
+                            break;
+                        }
+
+                        if (start + BULK_CREATE_CHUNK < current.length) await sleep(300);
+                    }
+
+                    if (stageFailed) {
+                        current = [];
+                        return;
+                    }
+
+                    // Hanya dokumen yang berhasil di tahap ini yang dilanjutkan.
+                    current = next;
+                    if (stopped) return;
+                    await runStage(i + 1);
                 }
 
                 runStage(0).then(function () {
                     bulkRunning = false;
                     clearInterval(stageTimer);
                     stageText = '';
+                    if (stopBtn) {
+                        stopBtn.hidden = true;
+                        stopBtn.disabled = false;
+                        stopBtn.textContent = 'Stop';
+                    }
+
                     var timingText = Object.keys(timings).map(function (t) {
-                        var ms = timings[t];
-                        return t.toUpperCase() + ' ' + (ms != null ? (ms / 1000).toFixed(1) + 's' : '-');
+                        return t.toUpperCase() + ' ' + ((timings[t] || 0) / 1000).toFixed(1) + 's';
                     }).join(', ');
 
-                    text.textContent = 'Selesai: ' + ok + ' berhasil, ' + skipped + ' sudah ada, ' + failed + ' gagal.'
+                    text.textContent = (stopped ? 'Dihentikan. ' : 'Selesai: ')
+                        + ok + ' berhasil, ' + skipped + ' sudah ada, ' + failed + ' gagal.'
+                        + (stopped ? ' Sisa dokumen tidak diproses.' : '')
                         + (timingText ? ' (' + timingText + ')' : '');
                     closeBtn.disabled = false;
-                    importToast(failed > 0 ? 'error' : 'success',
-                        'Bulk ' + label + ': ' + ok + ' berhasil, ' + skipped + ' sudah ada, ' + failed + ' gagal.');
+                    importToast((failed > 0 || stopped) ? 'error' : 'success',
+                        'Bulk ' + label + ': ' + ok + ' berhasil, ' + skipped + ' sudah ada, ' + failed + ' gagal.'
+                        + (stopped ? ' (dihentikan)' : ''));
 
                     // Semua sukses: bersihkan pilihan supaya tidak "nyangkut".
                     // Kalau ada yang gagal, pilihan disimpan untuk diulang.
-                    if (failed === 0) clearSelection();
+                    if (!stopped && failed === 0) clearSelection();
 
                     if (unitIssueFail) {
                         closeBulkModal();
@@ -2879,6 +3020,190 @@
                         + ' sudah tercatat, ' + formatCount(failed) + ' gagal.');
 
                     setTimeout(function () { window.location.href = refreshReloadUrl(from, to); }, 2000);
+                } catch (e) {
+                    text.textContent = 'Gagal: ' + e.message;
+                    closeBtn.disabled = false;
+                    closeBtn.textContent = 'Tutup';
+                    importToast('error', e.message);
+                } finally {
+                    bulkRunning = false;
+                    submit.disabled = false;
+                }
+            };
+
+            // ==== Cek massal status SO/DO/INV (tab internal) ====
+            var CHECK_EXT_CHUNK_URL = @json(route('detail-sales.check-ext.chunk'));
+            var CHECK_EXT_FILTER_BULAN = @json(array_values($filterBulan));
+            var CHECK_EXT_FILTER_TAHUN = @json(array_values($filterTahun));
+
+            function checkExtDefaultRange() {
+                var bulan = CHECK_EXT_FILTER_BULAN || [];
+                var tahun = CHECK_EXT_FILTER_TAHUN || [];
+                if (bulan.length === 1 && tahun.length === 1) {
+                    var y = Number(tahun[0]);
+                    var m = Number(bulan[0]);
+                    return [
+                        toIsoDate(new Date(y, m - 1, 1)),
+                        toIsoDate(new Date(y, m, 0))
+                    ];
+                }
+                var now = new Date();
+                return [
+                    toIsoDate(new Date(now.getFullYear(), now.getMonth(), 1)),
+                    toIsoDate(new Date(now.getFullYear(), now.getMonth() + 1, 0))
+                ];
+            }
+
+            window.openCheckExtModal = function () {
+                var f = document.getElementById('check_ext_from');
+                var t = document.getElementById('check_ext_to');
+                var range = checkExtDefaultRange();
+                if (f && !f.value) f.value = range[0];
+                if (t && !t.value) t.value = range[1];
+                document.getElementById('check_ext_error').textContent = '';
+                document.getElementById('check_ext_modal').showModal();
+            };
+
+            function checkExtReloadUrl(from, to) {
+                var params = new URLSearchParams(window.location.search);
+                params.set('tab', 'internal');
+
+                var start = new Date(from + 'T00:00:00');
+                var end = new Date(to + 'T00:00:00');
+                var months = [];
+                var years = [];
+                var cur = new Date(start.getFullYear(), start.getMonth(), 1);
+                var last = new Date(end.getFullYear(), end.getMonth(), 1);
+
+                while (cur <= last && months.length < 240) {
+                    var m = cur.getMonth() + 1;
+                    var y = cur.getFullYear();
+                    if (months.indexOf(m) === -1) months.push(m);
+                    if (years.indexOf(y) === -1) years.push(y);
+                    cur.setMonth(cur.getMonth() + 1);
+                }
+
+                if (months.length) {
+                    params.set('bulan', months.join(','));
+                    params.set('tahun', years.join(','));
+                } else {
+                    params.delete('bulan');
+                    params.delete('tahun');
+                }
+
+                return window.location.pathname + '?' + params.toString();
+            }
+
+            window.startCheckExtBulk = async function () {
+                if (bulkRunning) return;
+
+                var from = document.getElementById('check_ext_from').value;
+                var to = document.getElementById('check_ext_to').value;
+                var err = document.getElementById('check_ext_error');
+
+                if (!from || !to) {
+                    err.textContent = 'Isi tanggal mulai dan tanggal sampai.';
+                    return;
+                }
+                if (from > to) {
+                    err.textContent = 'Tanggal mulai tidak boleh melebihi tanggal sampai.';
+                    return;
+                }
+
+                var submit = document.getElementById('check_ext_submit');
+                submit.disabled = true;
+                err.textContent = '';
+
+                var dlg = document.getElementById('bulk_progress_modal');
+                var list = document.getElementById('bulk_progress_list');
+                var title = document.getElementById('bulk_progress_title');
+                var text = document.getElementById('bulk_progress_text');
+                var closeBtn = document.getElementById('bulk_progress_close');
+
+                document.getElementById('check_ext_modal').close();
+                bulkRunning = true;
+                list.innerHTML = '';
+                title.textContent = 'Cek Status SO/DO/INV';
+                text.textContent = 'Menghitung total data di Accurate...';
+                closeBtn.disabled = true;
+                closeBtn.textContent = 'Selesai';
+                if (dlg && !dlg.open) dlg.showModal();
+
+                try {
+                    var prep = await refreshPost(REFRESH_PREPARE_URL, { date_from: from, date_to: to });
+                    if (!prep.ok || !prep.body.ok) {
+                        throw new Error((prep.body && prep.body.message) || 'Gagal menghitung data di Accurate.');
+                    }
+
+                    var counts = prep.body.counts || {};
+                    var total = Number(prep.body.total || 0);
+                    var done = 0;
+                    var matched = 0, created = 0, updated = 0, unchanged = 0;
+
+                    if (total === 0) {
+                        text.textContent = 'Tidak ada dokumen pada periode ini.';
+                        closeBtn.disabled = false;
+                        importToast('success', 'Tidak ada dokumen di Accurate pada periode tersebut.');
+                        return;
+                    }
+
+                    var types = [['so', 'SO'], ['do', 'DO'], ['inv', 'INV']];
+
+                    for (var t = 0; t < types.length; t++) {
+                        var type = types[t][0];
+                        var label = types[t][1];
+                        var typeTotal = Number(counts[type] || 0);
+
+                        if (!typeTotal) {
+                            bulkAddResult('\u23ed', label + ': tidak ada dokumen di Accurate');
+                            continue;
+                        }
+
+                        bulkAddResult('\u23f3', label + ': ' + formatCount(typeTotal) + ' dokumen akan dicek');
+                        var page = 1;
+
+                        while (true) {
+                            var res = await refreshPost(CHECK_EXT_CHUNK_URL, {
+                                date_from: from,
+                                date_to: to,
+                                type: type,
+                                page: page
+                            });
+
+                            if (!res.ok || !res.body.ok) {
+                                throw new Error((res.body && res.body.message) || ('Gagal mengambil ' + label + ' halaman ' + page + '.'));
+                            }
+
+                            var b = res.body;
+                            done += Number(b.processed || 0);
+                            matched += Number(b.matched || 0);
+                            created += Number(b.created || 0);
+                            updated += Number(b.updated || 0);
+                            unchanged += Number(b.unchanged || 0);
+                            updateRefreshProgress(text, Math.min(done, total), total);
+
+                            var summary = label + ' hal. ' + page + ': ' + formatCount(b.matched) + ' cocok';
+                            if (b.created) summary += ', ' + formatCount(b.created) + ' baru';
+                            if (b.updated) summary += ', ' + formatCount(b.updated) + ' diperbarui';
+                            if (b.unchanged) summary += ', ' + formatCount(b.unchanged) + ' tetap';
+                            bulkAddResult((b.created || b.updated) ? '\u2705' : '\u23ed', summary);
+
+                            if (!b.has_more) break;
+                            page++;
+                            await sleep(150);
+                        }
+                    }
+
+                    text.textContent = 'Selesai: ' + formatCount(matched) + ' cocok dari ' + formatCount(total)
+                        + ' dokumen Accurate (' + formatCount(created) + ' baru, '
+                        + formatCount(updated) + ' diperbarui, ' + formatCount(unchanged) + ' tetap).';
+                    closeBtn.disabled = false;
+                    closeBtn.textContent = 'Selesai';
+                    importToast((created + updated) > 0 ? 'success' : 'warning',
+                        'Cek status: ' + formatCount(created) + ' baru, ' + formatCount(updated)
+                        + ' diperbarui, ' + formatCount(unchanged) + ' tetap.');
+
+                    setTimeout(function () { window.location.href = checkExtReloadUrl(from, to); }, 2000);
                 } catch (e) {
                     text.textContent = 'Gagal: ' + e.message;
                     closeBtn.disabled = false;

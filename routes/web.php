@@ -93,6 +93,7 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::post('detail-sales/check-ext', [DetailSaleController::class, 'checkExternalDoc'])->name('detail-sales.check-ext');
     Route::post('detail-sales/refresh-ext/prepare', [DetailSaleController::class, 'prepareRefreshExternal'])->name('detail-sales.refresh-ext.prepare');
     Route::post('detail-sales/refresh-ext/chunk', [DetailSaleController::class, 'refreshExternalChunk'])->name('detail-sales.refresh-ext.chunk');
+    Route::post('detail-sales/check-ext/chunk', [DetailSaleController::class, 'checkExtChunk'])->name('detail-sales.check-ext.chunk');
     Route::post('detail-sales/create-item-unit', [DetailSaleController::class, 'createItemUnit'])->name('detail-sales.create-item-unit');
     Route::post('detail-sales/delete-ext', [DetailSaleController::class, 'deleteExternalDoc'])->name('detail-sales.delete-ext');
     Route::post('detail-sales/delete-ext-chain', [DetailSaleController::class, 'deleteExternalDocChain'])->name('detail-sales.delete-ext-chain');
