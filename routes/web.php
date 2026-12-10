@@ -18,6 +18,7 @@ use App\Http\Controllers\FakturPajakController;
 use App\Http\Controllers\MappingCustomerController;
 use App\Http\Controllers\MappingSupplierController;
 use App\Http\Controllers\MappingAccountController;
+use App\Http\Controllers\MappingJournalAccountController;
 use App\Http\Controllers\MappingProductController;
 use App\Http\Controllers\MappingUnitController;
 use App\Http\Controllers\CoretaxItemCodeController;
@@ -122,6 +123,12 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::get('mapping-accounts/{mappingAccount}/edit', [MappingAccountController::class, 'edit'])->name('mapping-accounts.edit');
     Route::put('mapping-accounts/{mappingAccount}', [MappingAccountController::class, 'update'])->name('mapping-accounts.update');
     Route::delete('mapping-accounts/{mappingAccount}', [MappingAccountController::class, 'destroy'])->name('mapping-accounts.destroy');
+
+    Route::get('mapping-journal-accounts', [MappingJournalAccountController::class, 'index'])->name('mapping-journal-accounts.index');
+    Route::post('mapping-journal-accounts', [MappingJournalAccountController::class, 'store'])->name('mapping-journal-accounts.store');
+    Route::post('mapping-journal-accounts/auto-fill', [MappingJournalAccountController::class, 'autoFill'])->name('mapping-journal-accounts.auto-fill');
+    Route::put('mapping-journal-accounts/{mappingJournalAccount}', [MappingJournalAccountController::class, 'update'])->name('mapping-journal-accounts.update');
+    Route::delete('mapping-journal-accounts/{mappingJournalAccount}', [MappingJournalAccountController::class, 'destroy'])->name('mapping-journal-accounts.destroy');
     Route::get('mapping-products', [MappingProductController::class, 'index'])->name('mapping-products.index');
     Route::post('mapping-products', [MappingProductController::class, 'store'])->name('mapping-products.store');
     Route::post('mapping-products/import', [MappingProductController::class, 'import'])->name('mapping-products.import');
@@ -216,7 +223,13 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     // Internal
     Route::get('internal/payments', [InternalPaymentController::class, 'index'])->name('internal-payments.index');
     Route::post('internal/payments/import', [InternalPaymentController::class, 'import'])->name('internal-payments.import');
+    Route::post('internal/payments/bulk-create-external', [InternalPaymentController::class, 'bulkCreateExternal'])->name('internal-payments.bulk-create-external');
+    Route::post('internal/payments/bulk-revert-external', [InternalPaymentController::class, 'bulkRevertExternal'])->name('internal-payments.bulk-revert-external');
+    Route::post('internal/payments/refresh-external', [InternalPaymentController::class, 'refreshExternal'])->name('internal-payments.refresh-external');
+    Route::delete('internal/payments/clear-external', [InternalPaymentController::class, 'clearExternal'])->name('internal-payments.clear-external');
     Route::delete('internal/payments/clear', [InternalPaymentController::class, 'clear'])->name('internal-payments.clear');
+    Route::post('internal/payments/{payment}/create-external', [InternalPaymentController::class, 'createExternal'])->name('internal-payments.create-external');
+    Route::post('internal/payments/{payment}/revert-external', [InternalPaymentController::class, 'revertExternal'])->name('internal-payments.revert-external');
     Route::get('internal/payments/{payment}', [InternalPaymentController::class, 'detail'])->name('internal-payments.detail');
 
     Route::get('payments', [PaymentController::class, 'index'])->name('payments.index');

@@ -125,6 +125,16 @@
                 </a>
                 @endcan
 
+                @can('page.mapping-journal-accounts')
+                <a href="{{ route('mapping-journal-accounts.index') }}"
+                   class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('mapping-journal-accounts.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">
+                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2a4 4 0 014-4h4m0 0l-3-3m3 3l-3 3M5 7h6M5 12h3M5 17h3" />
+                    </svg>
+                    Mapping Jurnal Voucher
+                </a>
+                @endcan
+
                 @can('page.mapping-products')
                 <a href="{{ route('mapping-products.index') }}"
                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium {{ request()->routeIs('mapping-products.*') ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-accent hover:text-foreground' }}">

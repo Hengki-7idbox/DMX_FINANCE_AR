@@ -30,6 +30,7 @@ return [
                 'mapping-customers' => 'Mapping Customer',
                 'mapping-suppliers' => 'Mapping Supplier / Vendor',
                 'mapping-accounts' => 'Mapping Akun',
+                'mapping-journal-accounts' => 'Mapping Jurnal Voucher',
                 'mapping-products' => 'Mapping Product',
                 'mapping-units' => 'Mapping Unit',
                 'coretax-item-codes' => 'Kode Barang/Jasa',

@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\InternalPayment;
+use App\Models\InternalPaymentExternal;
 use App\Models\InternalPaymentUpload;
 use App\Models\MappingAccount;
 use App\Services\InternalPaymentImporter;
 use App\Services\InternalPaymentXmlParser;
+use App\Services\JournalVoucherService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -20,6 +22,7 @@ class InternalPaymentController extends Controller
         $branch = (string) $request->query('branch', '');
         $account = (string) $request->query('account', '');
         $search = trim((string) $request->query('q', ''));
+        $tab = $request->query('tab') === 'external' ? 'external' : 'internal';
 
         if ($dari === null && $sampai === null) {
             $maxDate = InternalPayment::max('trans_date');
@@ -34,7 +37,9 @@ class InternalPaymentController extends Controller
             }
         }
 
-        $query = InternalPayment::query()->withCount('lines');
+        $query = InternalPayment::query()
+            ->with('external')
+            ->withCount('lines');
 
         if ($dari) {
             $query->where('trans_date', '>=', $dari);
@@ -81,6 +86,22 @@ class InternalPaymentController extends Controller
             'sby' => $payments->where('branch', 'SBY')->count(),
         ];
 
+        $externalSummary = [
+            'not_created' => 0,
+            'exists' => 0,
+            'created' => 0,
+            'mismatch' => 0,
+            'failed' => 0,
+            'reverted' => 0,
+        ];
+        foreach ($payments as $payment) {
+            $status = $payment->external?->status ?: InternalPaymentExternal::STATUS_NOT_CREATED;
+            if (! isset($externalSummary[$status])) {
+                $externalSummary[$status] = 0;
+            }
+            $externalSummary[$status]++;
+        }
+
         $lastUpload = InternalPaymentUpload::latest('id')->first();
 
         return view('internal.payments.index', compact(
@@ -88,12 +109,14 @@ class InternalPaymentController extends Controller
             'accounts',
             'accountNames',
             'summary',
+            'externalSummary',
             'lastUpload',
             'dari',
             'sampai',
             'branch',
             'account',
-            'search'
+            'search',
+            'tab'
         ));
     }
 
@@ -135,7 +158,7 @@ class InternalPaymentController extends Controller
 
     public function detail(InternalPayment $payment): JsonResponse
     {
-        $payment->load('lines');
+        $payment->load('lines', 'external');
 
         $codes = $payment->lines->pluck('gl_account')
             ->push($payment->cash_bank_account)
@@ -148,6 +171,8 @@ class InternalPaymentController extends Controller
             ->get(['kode_internal', 'nama'])
             ->pluck('nama', 'kode_internal')
             ->all();
+
+        $external = $payment->external;
 
         return response()->json([
             'ok' => true,
@@ -168,6 +193,20 @@ class InternalPaymentController extends Controller
                 'trans_type' => $payment->trans_type,
                 'rate' => (float) $payment->rate,
             ],
+            'external' => $external ? [
+                'status' => $external->status,
+                'status_label' => $external->statusLabel(),
+                'source' => $external->source,
+                'match_status' => $external->match_status,
+                'accurate_id' => $external->accurate_id,
+                'accurate_line_count' => $external->accurate_line_count,
+                'accurate_total' => $external->accurate_total !== null ? (float) $external->accurate_total : null,
+                'compare_note' => $external->compare_note,
+                'last_error' => $external->last_error,
+                'synced_at' => $external->synced_at?->format('d/m/Y H:i'),
+                'pushed_at' => $external->pushed_at?->format('d/m/Y H:i'),
+                'can_revert' => $external->canRevert(),
+            ] : null,
             'lines' => $payment->lines->map(fn ($line) => [
                 'id' => $line->id,
                 'key_id' => $line->key_id,
@@ -181,6 +220,125 @@ class InternalPaymentController extends Controller
                 'posted' => (bool) $line->posted,
             ])->values(),
         ]);
+    }
+
+    public function createExternal(
+        Request $request,
+        InternalPayment $payment,
+        JournalVoucherService $service
+    ) {
+        $result = $service->create($payment, $request->user()?->id);
+
+        return back()->with(
+            $result['ok'] ? 'success' : 'error',
+            $result['message']
+        );
+    }
+
+    public function bulkCreateExternal(Request $request, JournalVoucherService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'max:50'],
+            'ids.*' => ['integer', 'exists:internal_payments,id'],
+        ]);
+
+        @set_time_limit(300);
+
+        $payments = InternalPayment::query()
+            ->whereIn('id', $data['ids'])
+            ->with('lines')
+            ->get()
+            ->keyBy('id');
+
+        $results = [];
+        foreach ($data['ids'] as $id) {
+            $payment = $payments->get((int) $id);
+            if (! $payment) {
+                continue;
+            }
+            $results[] = $service->create($payment, $request->user()?->id);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'results' => $results,
+            'summary' => $this->summarizeResults($results),
+        ]);
+    }
+
+    public function revertExternal(
+        Request $request,
+        InternalPayment $payment,
+        JournalVoucherService $service
+    ) {
+        $result = $service->revert($payment, $request->user()?->id);
+
+        return back()->with(
+            $result['ok'] ? 'success' : 'error',
+            $result['message']
+        );
+    }
+
+    public function bulkRevertExternal(Request $request, JournalVoucherService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'max:50'],
+            'ids.*' => ['integer', 'exists:internal_payments,id'],
+        ]);
+
+        @set_time_limit(300);
+
+        $payments = InternalPayment::query()
+            ->whereIn('id', $data['ids'])
+            ->with('lines')
+            ->get()
+            ->keyBy('id');
+
+        $results = [];
+        foreach ($data['ids'] as $id) {
+            $payment = $payments->get((int) $id);
+            if (! $payment) {
+                continue;
+            }
+            $results[] = $service->revert($payment, $request->user()?->id);
+        }
+
+        return response()->json([
+            'ok' => true,
+            'results' => $results,
+            'summary' => $this->summarizeResults($results),
+        ]);
+    }
+
+    public function refreshExternal(Request $request, JournalVoucherService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'max:50'],
+            'ids.*' => ['integer', 'exists:internal_payments,id'],
+        ]);
+
+        @set_time_limit(300);
+
+        $payments = InternalPayment::query()
+            ->whereIn('id', $data['ids'])
+            ->with('lines')
+            ->get();
+
+        $result = $service->refreshMany($payments, $request->user()?->id);
+
+        return response()->json([
+            'ok' => true,
+            'result' => $result,
+        ]);
+    }
+
+    public function clearExternal(JournalVoucherService $service)
+    {
+        $count = $service->clearStatuses();
+
+        return redirect()
+            ->route('internal-payments.index', ['tab' => 'external'])
+            ->with('success', "Status external {$count} transaksi berhasil direset. Data JV di Accurate Online tidak dihapus.");
     }
 
     public function clear()
@@ -199,5 +357,29 @@ class InternalPaymentController extends Controller
         return redirect()
             ->route('internal-payments.index')
             ->with('success', "Berhasil menghapus {$count} transaksi Payment Internal.");
+    }
+
+    /**
+     * @param  array<int,array<string,mixed>>  $results
+     * @return array{ok:int,failed:int,skipped:int}
+     */
+    private function summarizeResults(array $results): array
+    {
+        $ok = 0;
+        $failed = 0;
+        $skipped = 0;
+
+        foreach ($results as $row) {
+            if ($row['ok'] ?? false) {
+                $ok++;
+                if ($row['skipped'] ?? false) {
+                    $skipped++;
+                }
+            } else {
+                $failed++;
+            }
+        }
+
+        return ['ok' => $ok, 'failed' => $failed, 'skipped' => $skipped];
     }
 }
