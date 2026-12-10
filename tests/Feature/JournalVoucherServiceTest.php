@@ -25,7 +25,7 @@ class JournalVoucherServiceTest extends TestCase
         Cache::flush();
     }
 
-    public function test_payload_membalik_baris_negatif_dan_balance(): void
+    public function test_payload_pembayaran_memakai_bank_dan_detail_account(): void
     {
         $payment = $this->payment([
             ['600602', -62000, 'Biaya Tol'],
@@ -39,17 +39,24 @@ class JournalVoucherServiceTest extends TestCase
 
         $this->assertSame('02/01/2026', $payload['transDate']);
         $this->assertSame('JV-TEST-001', $payload['number']);
+        $this->assertSame('110101', $payload['bankNo']);
+        $this->assertSame('Toko Test', $payload['payee']);
+        $this->assertArrayNotHasKey('detailJournalVoucher', $payload);
+        $this->assertCount(3, $payload['detailAccount']);
 
-        $entries = collect($payload['detailJournalVoucher'])->keyBy(fn ($row) => $row['accountNo'] . '|' . $row['amountType']);
+        $entries = collect($payload['detailAccount'])->keyBy('accountNo');
 
-        $this->assertSame(62000.0, (float) $entries['600602|CREDIT']['amount']);
-        $this->assertSame(25000.0, (float) $entries['600603|DEBIT']['amount']);
-        $this->assertSame(20000.0, (float) $entries['600604|DEBIT']['amount']);
-        $this->assertSame(17000.0, (float) $entries['110101|DEBIT']['amount']);
+        $this->assertSame(-62000.0, (float) $entries['600602']['amount']);
+        $this->assertSame(25000.0, (float) $entries['600603']['amount']);
+        $this->assertSame(20000.0, (float) $entries['600604']['amount']);
+        $this->assertSame('Akun 600602', $entries['600602']['expenseName']);
+        $this->assertArrayNotHasKey('110101', $entries->all());
 
-        $debit = collect($payload['detailJournalVoucher'])->where('amountType', 'DEBIT')->sum('amount');
-        $credit = collect($payload['detailJournalVoucher'])->where('amountType', 'CREDIT')->sum('amount');
-        $this->assertEqualsWithDelta($debit, $credit, 0.01);
+        $this->assertEqualsWithDelta(
+            (float) $payment->amount,
+            array_sum(array_column($payload['detailAccount'], 'amount')),
+            0.01
+        );
     }
 
     public function test_payload_menolak_akun_yang_belum_dimapping(): void
@@ -66,7 +73,21 @@ class JournalVoucherServiceTest extends TestCase
         app(JournalVoucherService::class)->buildPayload($payment);
     }
 
-    public function test_create_menyimpan_id_accurate_dan_revert_menghapus(): void
+    public function test_payload_menolak_bila_total_baris_tidak_sama_dengan_nilai_payment(): void
+    {
+        $payment = $this->payment([
+            ['600602', 90000, 'Biaya Tol'],
+        ], 100000, '110101');
+
+        $this->mapAccounts(['600602', '110101']);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('tidak sama');
+
+        app(JournalVoucherService::class)->buildPayload($payment);
+    }
+
+    public function test_create_memanggil_other_payment_save_dan_revert_menghapus(): void
     {
         $payment = $this->payment([
             ['600602', 100000, 'Biaya Tol'],
@@ -74,14 +95,30 @@ class JournalVoucherServiceTest extends TestCase
         $this->mapAccounts(['600602', '110101']);
 
         $client = Mockery::mock(AccurateApiClient::class);
-        $client->shouldReceive('lookupByNumber')->once()->andReturn([
-            'ok' => true, 'row' => null, 'message' => null,
-        ]);
-        $client->shouldReceive('post')->once()->andReturn([
-            'ok' => true, 'status' => 200, 'body' => ['r' => ['id' => 555]], 'message' => null,
-        ]);
-        $client->shouldReceive('delete')->once()->with('journal-voucher', 555)->andReturn([
-            'ok' => true, 'status' => 200, 'body' => [], 'message' => null,
+        $client->shouldReceive('lookupByNumber')->once()
+            ->with('other-payment', 'JV-TEST-001')
+            ->andReturn(['ok' => true, 'row' => null, 'message' => null]);
+        $client->shouldReceive('lookupByNumber')->once()
+            ->with('journal-voucher', 'JV-TEST-001')
+            ->andReturn(['ok' => true, 'row' => null, 'message' => null]);
+        $client->shouldReceive('post')->once()
+            ->with('/accurate/api/other-payment/save.do', Mockery::on(function ($payload) {
+                return ($payload['bankNo'] ?? null) === '110101'
+                    && ($payload['number'] ?? null) === 'JV-TEST-001'
+                    && count($payload['detailAccount'] ?? []) === 1
+                    && (float) $payload['detailAccount'][0]['amount'] === 100000.0;
+            }))
+            ->andReturn([
+                'ok' => true,
+                'status' => 200,
+                'body' => ['d' => ['id' => 555]],
+                'message' => null,
+            ]);
+        $client->shouldReceive('delete')->once()->with('other-payment', 555)->andReturn([
+            'ok' => true,
+            'status' => 200,
+            'body' => [],
+            'message' => null,
         ]);
         $this->app->instance(AccurateApiClient::class, $client);
 
@@ -104,7 +141,7 @@ class JournalVoucherServiceTest extends TestCase
         $this->assertNotNull($record->reverted_at);
     }
 
-    public function test_create_melewati_jv_yang_sudah_ada(): void
+    public function test_create_melewati_pembayaran_yang_sudah_ada(): void
     {
         $payment = $this->payment([
             ['600602', 100000, 'Biaya Tol'],
@@ -112,11 +149,13 @@ class JournalVoucherServiceTest extends TestCase
         $this->mapAccounts(['600602', '110101']);
 
         $client = Mockery::mock(AccurateApiClient::class);
-        $client->shouldReceive('lookupByNumber')->once()->andReturn([
-            'ok' => true,
-            'row' => ['id' => 777, 'number' => 'JV-TEST-001'],
-            'message' => null,
-        ]);
+        $client->shouldReceive('lookupByNumber')->once()
+            ->with('other-payment', 'JV-TEST-001')
+            ->andReturn([
+                'ok' => true,
+                'row' => ['id' => 777, 'number' => 'JV-TEST-001'],
+                'message' => null,
+            ]);
         $client->shouldReceive('post')->never();
         $this->app->instance(AccurateApiClient::class, $client);
 
@@ -129,6 +168,37 @@ class JournalVoucherServiceTest extends TestCase
         $this->assertSame(InternalPaymentExternal::STATUS_EXISTS, $record->status);
         $this->assertSame(InternalPaymentExternal::SOURCE_EXISTING, $record->source);
         $this->assertSame(777, $record->accurate_id);
+    }
+
+    public function test_create_menolak_bila_nomor_masih_ada_sebagai_jurnal_voucher(): void
+    {
+        $payment = $this->payment([
+            ['600602', 100000, 'Biaya Tol'],
+        ], 100000, '110101');
+        $this->mapAccounts(['600602', '110101']);
+
+        $client = Mockery::mock(AccurateApiClient::class);
+        $client->shouldReceive('lookupByNumber')->once()
+            ->with('other-payment', 'JV-TEST-001')
+            ->andReturn(['ok' => true, 'row' => null, 'message' => null]);
+        $client->shouldReceive('lookupByNumber')->once()
+            ->with('journal-voucher', 'JV-TEST-001')
+            ->andReturn([
+                'ok' => true,
+                'row' => ['id' => 9000, 'number' => 'JV-TEST-001'],
+                'message' => null,
+            ]);
+        $client->shouldReceive('post')->never();
+        $this->app->instance(AccurateApiClient::class, $client);
+
+        $result = app(JournalVoucherService::class)->create($payment, null);
+
+        $this->assertFalse($result['ok']);
+        $this->assertStringContainsString('Jurnal Voucher', $result['message']);
+
+        $record = InternalPaymentExternal::where('internal_payment_id', $payment->id)->firstOrFail();
+        $this->assertSame(InternalPaymentExternal::STATUS_FAILED, $record->status);
+        $this->assertStringContainsString('id 9000', (string) $record->last_error);
     }
 
     public function test_create_tidak_menurunkan_status_beda_yang_sudah_ada(): void
@@ -148,11 +218,13 @@ class JournalVoucherServiceTest extends TestCase
         ]);
 
         $client = Mockery::mock(AccurateApiClient::class);
-        $client->shouldReceive('lookupByNumber')->once()->andReturn([
-            'ok' => true,
-            'row' => ['id' => 777, 'number' => 'JV-TEST-001'],
-            'message' => null,
-        ]);
+        $client->shouldReceive('lookupByNumber')->once()
+            ->with('other-payment', 'JV-TEST-001')
+            ->andReturn([
+                'ok' => true,
+                'row' => ['id' => 777, 'number' => 'JV-TEST-001'],
+                'message' => null,
+            ]);
         $client->shouldReceive('post')->never();
         $this->app->instance(AccurateApiClient::class, $client);
 
@@ -184,9 +256,9 @@ class JournalVoucherServiceTest extends TestCase
                 'status' => 200,
                 'body' => ['d' => [
                     'transDate' => '02/01/2026',
-                    'detailJournalVoucher' => [
-                        ['glAccount' => ['no' => '600602'], 'amountType' => 'DEBIT', 'amount' => 100000],
-                        ['glAccount' => ['no' => '110101'], 'amountType' => 'CREDIT', 'amount' => 100000],
+                    'bank' => ['no' => '110101'],
+                    'detailAccount' => [
+                        ['account' => ['no' => '600602'], 'amount' => 100000],
                     ],
                 ]],
                 'message' => null,
@@ -224,9 +296,9 @@ class JournalVoucherServiceTest extends TestCase
                 'status' => 200,
                 'body' => ['d' => [
                     'transDate' => '02/01/2026',
-                    'detailJournalVoucher' => [
-                        ['glAccount' => ['no' => '600602'], 'amountType' => 'DEBIT', 'amount' => 90000],
-                        ['glAccount' => ['no' => '110101'], 'amountType' => 'CREDIT', 'amount' => 90000],
+                    'bank' => ['no' => '110101'],
+                    'detailAccount' => [
+                        ['account' => ['no' => '600602'], 'amount' => 90000],
                     ],
                 ]],
                 'message' => null,
@@ -250,7 +322,7 @@ class JournalVoucherServiceTest extends TestCase
         $user = User::factory()->create(['is_active' => true]);
         $user->assignRole(Role::create(['name' => 'super_admin', 'guard_name' => 'web']));
 
-        $this->actingAs($user)->get(route('internal-payments.index'))->assertOk()->assertSee('Create JV Terpilih');
+        $this->actingAs($user)->get(route('internal-payments.index'))->assertOk()->assertSee('Create Payment Terpilih');
         $this->actingAs($user)->get(route('internal-payments.index', ['tab' => 'external']))->assertOk()->assertSee('Refresh Semua Filter');
 
         $mappingService = Mockery::mock(\App\Services\JournalAccountMappingService::class);

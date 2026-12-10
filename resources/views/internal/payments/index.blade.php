@@ -1,6 +1,6 @@
 <x-layouts.app>
     <x-slot name="header">
-        <x-page-header title="Payment" description="Pengeluaran kas/bank internal dan status Jurnal Voucher di Accurate Online">
+        <x-page-header title="Payment" description="Pengeluaran kas/bank internal dan status Pembayaran di Accurate Online">
             @if($tab === 'internal')
                 <x-button onclick="document.getElementById('import_modal').showModal()">
                     <svg class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -63,14 +63,16 @@
     @if($tab === 'internal')
         <x-alert type="info" class="mb-4">
             Data Payment dari <strong>XML Accurate Desktop</strong> (<code>OTHERPAYMENT</code>).
-            Klik <strong>Create JV</strong> untuk membuat Jurnal Voucher di Accurate Online.
-            Nomor JV yang sudah ada akan dilewati, dan JV yang dibuat aplikasi ini bisa di-revert.
+            Klik <strong>Create Payment</strong> untuk membuat Pembayaran di Accurate Online
+            (<strong>Kas &amp; Bank -&gt; Pembayaran</strong>).
+            Nomor yang sudah ada akan dilewati; nomor yang masih ada sebagai Jurnal Voucher tidak
+            dibuatkan Pembayaran agar tidak dobel.
         </x-alert>
     @else
         <x-alert type="info" class="mb-4">
-            Status Jurnal Voucher di <strong>Accurate Online</strong>. <strong>Refresh</strong> mengecek nomor JV
-            lalu membandingkan tanggal, akun, debit/credit, dan nilai.
-            <strong>Revert</strong> hanya tersedia untuk JV yang dibuat aplikasi ini.
+            Status Pembayaran di <strong>Accurate Online</strong>. <strong>Refresh</strong> mengecek nomor Pembayaran
+            lalu membandingkan tanggal, bank, akun, dan nilai.
+            <strong>Revert</strong> hanya tersedia untuk Pembayaran yang dibuat aplikasi ini.
         </x-alert>
     @endif
 
@@ -183,7 +185,7 @@
             </div>
             <div class="min-w-[14rem] flex-1">
                 <label for="f_q" class="mb-1 block text-xs font-medium text-muted-foreground">Cari</label>
-                <input type="text" id="f_q" name="q" value="{{ $search }}" placeholder="JV / payee / keterangan"
+                <input type="text" id="f_q" name="q" value="{{ $search }}" placeholder="No. dokumen / payee / keterangan"
                        class="w-full min-h-9 rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring" />
             </div>
             <x-button type="submit" variant="outline" size="sm">Terapkan</x-button>
@@ -194,8 +196,8 @@
     {{-- Toolbar --}}
     <div class="mb-2 flex flex-wrap items-center gap-2">
         @if($tab === 'internal')
-            <x-button size="sm" onclick="bulkCreate()">Create JV Terpilih</x-button>
-            <span class="text-xs text-muted-foreground">Centang transaksi, lalu buat JV sekaligus. JV yang sudah ada akan dilewati.</span>
+            <x-button size="sm" onclick="bulkCreate()">Create Payment Terpilih</x-button>
+            <span class="text-xs text-muted-foreground">Centang transaksi, lalu buat Pembayaran sekaligus. Dokumen yang sudah ada akan dilewati.</span>
         @else
             <x-button size="sm" onclick="refreshFiltered()">Refresh Semua Filter</x-button>
             <x-button variant="destructive" size="sm" onclick="bulkRevert()">Revert Terpilih</x-button>
@@ -213,7 +215,7 @@
                             <input type="checkbox" id="check_all" class="h-4 w-4 rounded border-border" title="Pilih semua" />
                         </th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Aksi</th>
-                        <th class="h-10 px-2 text-left font-medium text-muted-foreground">JV Number</th>
+                        <th class="h-10 px-2 text-left font-medium text-muted-foreground">No. Dokumen</th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Tanggal</th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Cabang</th>
                         @if($tab === 'internal')
@@ -262,17 +264,17 @@
 
                                     @if($tab === 'internal' && $canCreate)
                                         <form method="POST" action="{{ route('internal-payments.create-external', $payment) }}"
-                                              onsubmit="return confirm('Buat JV {{ $payment->jv_number }} di Accurate Online?')">
+                                              onsubmit="return confirm('Buat Pembayaran {{ $payment->jv_number }} di Accurate Online?')">
                                             @csrf
                                             <button type="submit" class="rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground hover:opacity-90">
-                                                Create JV
+                                                Create Payment
                                             </button>
                                         </form>
                                     @endif
 
                                     @if($canRevert)
                                         <form method="POST" action="{{ route('internal-payments.revert-external', $payment) }}"
-                                              onsubmit="return confirm('Hapus JV {{ $payment->jv_number }} dari Accurate Online? Tindakan ini tidak bisa dibatalkan.')">
+                                              onsubmit="return confirm('Hapus Pembayaran {{ $payment->jv_number }} dari Accurate Online? Tindakan ini tidak bisa dibatalkan.')">
                                             @csrf
                                             <button type="submit" class="rounded-md bg-destructive px-2 py-1 text-xs font-medium text-destructive-foreground hover:opacity-90">
                                                 Revert
@@ -390,7 +392,7 @@
             <p class="py-2 text-sm text-muted-foreground">
                 Seluruh data Payment Internal ({{ number_format($summary['count']) }} transaksi pada filter saat ini,
                 total keseluruhan bisa lebih) akan dihapus permanen, termasuk status external-nya.
-                JV di Accurate Online tidak ikut terhapus.
+                Dokumen di Accurate Online (Pembayaran/JV) tidak ikut terhapus.
             </p>
             <div class="modal-action">
                 <form action="{{ route('internal-payments.clear') }}" method="POST">
@@ -409,7 +411,7 @@
         <div class="modal-box">
             <h3 class="font-bold text-lg text-foreground">Reset Status External?</h3>
             <p class="py-2 text-sm text-muted-foreground">
-                Semua status external akan dikosongkan. Data JV di Accurate Online
+                Semua status external akan dikosongkan. Data Pembayaran di Accurate Online
                 <strong>tidak dihapus</strong>. Setelah reset, klik Refresh untuk memeriksa ulang.
             </p>
             <div class="modal-action">
@@ -499,7 +501,7 @@
                         + '<div><p class="text-xs text-muted-foreground">Accurate ID</p><p class="font-medium text-foreground">' + escapeHtml(ext.accurate_id || '-') + '</p></div>'
                         + '<div><p class="text-xs text-muted-foreground">Sinkron Terakhir</p><p class="font-medium text-foreground">' + escapeHtml(ext.synced_at || '-') + '</p></div>'
                         + '<div><p class="text-xs text-muted-foreground">Baris di Accurate</p><p class="font-medium text-foreground">' + escapeHtml(ext.accurate_line_count || '-') + '</p></div>'
-                        + '<div><p class="text-xs text-muted-foreground">Total Debit Accurate</p><p class="font-medium text-foreground">' + (ext.accurate_total !== null ? formatRp(ext.accurate_total) : '-') + '</p></div>'
+                        + '<div><p class="text-xs text-muted-foreground">Total Pembayaran</p><p class="font-medium text-foreground">' + (ext.accurate_total !== null ? formatRp(ext.accurate_total) : '-') + '</p></div>'
                         + '</div>'
                         + (ext.compare_note ? '<div class="mt-3 rounded border border-warning/30 bg-warning/10 p-2 text-xs text-warning">' + escapeHtml(ext.compare_note) + '</div>' : '')
                         + (ext.last_error ? '<div class="mt-3 rounded border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">' + escapeHtml(ext.last_error) + '</div>' : '')
@@ -508,7 +510,7 @@
 
                 body.innerHTML =
                     '<div class="grid gap-3 sm:grid-cols-2">'
-                    + '<div><p class="text-xs text-muted-foreground">JV Number</p><p class="font-medium text-foreground">' + escapeHtml(p.jv_number) + '</p></div>'
+                    + '<div><p class="text-xs text-muted-foreground">No. Dokumen</p><p class="font-medium text-foreground">' + escapeHtml(p.jv_number) + '</p></div>'
                     + '<div><p class="text-xs text-muted-foreground">Tanggal</p><p class="font-medium text-foreground">' + escapeHtml(p.trans_date || '-') + '</p></div>'
                     + '<div><p class="text-xs text-muted-foreground">Cabang</p><p class="font-medium text-foreground">' + escapeHtml(p.branch) + '</p></div>'
                     + '<div><p class="text-xs text-muted-foreground">Kas / Bank</p><p class="font-medium text-foreground">' + escapeHtml(p.cash_bank_account || '-')
@@ -635,10 +637,10 @@
                 alert('Pilih minimal satu transaksi.');
                 return;
             }
-            if (!confirm('Buat JV untuk ' + ids.length + ' transaksi terpilih? JV yang sudah ada akan dilewati.')) {
+            if (!confirm('Buat Pembayaran untuk ' + ids.length + ' transaksi terpilih? Dokumen yang sudah ada akan dilewati.')) {
                 return;
             }
-            runBulk(bulkCreateUrl, ids, 10, 'Membuat JV...', 'create');
+            runBulk(bulkCreateUrl, ids, 10, 'Membuat Pembayaran...', 'create');
         }
 
         function bulkRevert() {
@@ -647,10 +649,10 @@
                 alert('Pilih minimal satu transaksi.');
                 return;
             }
-            if (!confirm('Hapus ' + ids.length + ' JV dari Accurate Online? Tindakan ini tidak bisa dibatalkan.')) {
+            if (!confirm('Hapus ' + ids.length + ' Pembayaran dari Accurate Online? Tindakan ini tidak bisa dibatalkan.')) {
                 return;
             }
-            runBulk(bulkRevertUrl, ids, 10, 'Menghapus JV...', 'revert');
+            runBulk(bulkRevertUrl, ids, 10, 'Menghapus Pembayaran...', 'revert');
         }
 
         function refreshFiltered() {
@@ -662,7 +664,7 @@
             if (!confirm('Cek ' + ids.length + ' transaksi ke Accurate Online? Proses ini bisa memakan waktu.')) {
                 return;
             }
-            runBulk(refreshUrl, ids, 25, 'Memeriksa JV...', 'refresh');
+            runBulk(refreshUrl, ids, 25, 'Memeriksa Pembayaran...', 'refresh');
         }
 
         document.addEventListener('DOMContentLoaded', function () {

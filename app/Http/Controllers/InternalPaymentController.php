@@ -338,7 +338,7 @@ class InternalPaymentController extends Controller
 
         return redirect()
             ->route('internal-payments.index', ['tab' => 'external'])
-            ->with('success', "Status external {$count} transaksi berhasil direset. Data JV di Accurate Online tidak dihapus.");
+            ->with('success', "Status external {$count} transaksi berhasil direset. Data Pembayaran di Accurate Online tidak dihapus.");
     }
 
     public function clear()
