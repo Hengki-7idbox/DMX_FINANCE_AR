@@ -72,7 +72,7 @@
 
     {{-- Filter --}}
     <x-card class="mb-4">
-        <form method="GET" action="{{ route('bank-transactions.index') }}" class="grid gap-3 md:grid-cols-2 xl:grid-cols-7 items-end">
+        <form method="GET" action="{{ route('bank-transactions.index') }}" class="grid gap-3 md:grid-cols-2 xl:grid-cols-8 items-end">
             <x-form-group label="Bank Account" for="filter-bank">
                 <x-select id="filter-bank" name="bank_account_id">
                     <option value="">Semua rekening</option>
@@ -121,13 +121,21 @@
                 </x-select>
             </x-form-group>
 
+            <x-form-group label="No Dok Internal" for="filter-document-internal">
+                <x-select id="filter-document-internal" name="document_internal">
+                    <option value="">Semua</option>
+                    <option value="empty" @selected(($filters['document_internal'] ?? '') === 'empty')>Kosong (belum diisi)</option>
+                    <option value="filled" @selected(($filters['document_internal'] ?? '') === 'filled')>Sudah terisi</option>
+                </x-select>
+            </x-form-group>
+
             <div class="xl:col-span-2">
                 <x-form-group label="Pencarian" for="filter-q">
                     <x-input id="filter-q" name="q" value="{{ $filters['q'] ?? '' }}" placeholder="Keterangan / nomor dokumen / catatan" />
                 </x-form-group>
             </div>
 
-            <div class="flex items-center gap-2 md:col-span-2 xl:col-span-7">
+            <div class="flex items-center gap-2 md:col-span-2 xl:col-span-8">
                 <x-button type="submit">Terapkan</x-button>
                 <x-button variant="outline" href="{{ route('bank-transactions.index') }}">Reset</x-button>
             </div>

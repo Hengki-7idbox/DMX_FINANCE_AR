@@ -3,13 +3,28 @@
         <x-page-header title="Edit Customer" back-url="{{ route('customers.index', ['tab' => $tab ?? $customer->source_type]) }}" />
     </x-slot>
 
+    @if(($referenceCounts['total'] ?? 0) > 0)
+        <x-alert type="warning" class="mb-4" title="Kode customer ini sudah dipakai">
+            Kode <strong>{{ $customer->customer_code }}</strong> dipakai di
+            <strong>{{ $referenceCounts['mapping'] }}</strong> mapping customer,
+            <strong>{{ $referenceCounts['dbm'] }}</strong> DBM,
+            <strong>{{ $referenceCounts['sales'] }}</strong> transaksi penjualan,
+            <strong>{{ $referenceCounts['outstanding'] }}</strong> outstanding,
+            <strong>{{ $referenceCounts['returns'] }}</strong> retur.
+            Mengubah kode akan <strong>memutus relasi</strong> ke data tersebut; referensi lama tidak ikut dipindahkan.
+        </x-alert>
+    @endif
+
     <x-card>
-        <form action="{{ route('customers.update', ['customer' => $customer, 'tab' => $tab ?? $customer->source_type]) }}" method="POST">
+        <form id="customer_edit_form" action="{{ route('customers.update', ['customer' => $customer, 'tab' => $tab ?? $customer->source_type]) }}" method="POST">
             @csrf
             @method('PUT')
             <div class="grid gap-6 md:grid-cols-2">
-                <x-form-group label="Kode Customer" for="customer_code">
-                    <x-input id="customer_code" value="{{ $customer->customer_code }}" disabled />
+                <x-form-group label="Kode Customer" for="customer_code" :error="$errors->first('customer_code')" :required="true"
+                              hint="Mengubah kode tidak memindahkan referensi lama; relasi ke mapping/transaksi akan putus.">
+                    <x-input id="customer_code" name="customer_code"
+                             value="{{ old('customer_code', $customer->customer_code) }}"
+                             maxlength="100" />
                 </x-form-group>
 
                 <x-form-group label="Source" for="source_type">
@@ -107,4 +122,32 @@
             </div>
         </form>
     </x-card>
+
+    @push('scripts')
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            var form = document.getElementById('customer_edit_form');
+            var input = document.getElementById('customer_code');
+            if (!form || !input) return;
+
+            var original = @json($customer->customer_code);
+            var references = @json($referenceCounts['total'] ?? 0);
+
+            form.addEventListener('submit', function (event) {
+                var current = (input.value || '').trim();
+
+                if (current === '' || current === original || references < 1) {
+                    return;
+                }
+
+                var message = 'Kode customer berubah. ' + references
+                    + ' data masih memakai kode lama dan relasinya akan putus. Lanjutkan?';
+
+                if (!window.confirm(message)) {
+                    event.preventDefault();
+                }
+            });
+        });
+    </script>
+    @endpush
 </x-layouts.app>

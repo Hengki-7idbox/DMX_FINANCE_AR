@@ -9,6 +9,7 @@ use App\Models\CustomerGroup;
 use App\Models\PaymentTerm;
 use App\Services\CustomerTaxNumberSync;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Maatwebsite\Excel\Facades\Excel;
 use Maatwebsite\Excel\Validators\ValidationException;
@@ -105,8 +106,9 @@ class CustomerController extends Controller
         $tab = $customer->source_type;
         $groups = CustomerGroup::where('status', 'ACTIVE')->get();
         $paymentTerms = PaymentTerm::where('status', 'ACTIVE')->get();
+        $referenceCounts = $this->referenceCounts($customer);
 
-        return view('customers.edit', compact('customer', 'groups', 'paymentTerms', 'tab'));
+        return view('customers.edit', compact('customer', 'groups', 'paymentTerms', 'tab', 'referenceCounts'));
     }
 
     public function update(Request $request, Customer $customer)
@@ -114,6 +116,14 @@ class CustomerController extends Controller
         $tab = $customer->source_type;
 
         $validated = $request->validate([
+            'customer_code' => [
+                'required',
+                'string',
+                'max:100',
+                Rule::unique('customers', 'customer_code')
+                    ->where(fn ($query) => $query->where('source_type', $customer->source_type))
+                    ->ignore($customer->id),
+            ],
             'customer_name' => 'required|string|max:255',
             'customer_group_id' => 'required|exists:customer_groups,id',
             'customer_type' => 'required|in:DISTRIBUTOR,CORPORATE,RETAIL,GOVERNMENT,RESELLER,INTERNAL',
@@ -127,13 +137,32 @@ class CustomerController extends Controller
             'credit_limit' => 'required|numeric|min:0',
             'status' => 'required|in:ACTIVE,INACTIVE',
             'notes' => 'nullable|string|max:500',
+        ], [
+            'customer_code.unique' => 'Kode customer ":input" sudah dipakai di tab '
+                . strtoupper($customer->source_type) . '.',
         ]);
+
+        $oldCode = (string) $customer->customer_code;
+        $newCode = (string) $validated['customer_code'];
+        $codeChanged = $oldCode !== $newCode;
+        $references = $codeChanged ? $this->referenceCounts($customer) : ['total' => 0];
 
         $customer->update($validated);
 
+        $message = 'Customer berhasil diupdate';
+
+        if ($codeChanged) {
+            $message .= " (kode {$oldCode} → {$newCode})";
+
+            if (($references['total'] ?? 0) > 0) {
+                $message .= ". Catatan: {$references['total']} referensi masih memakai kode lama"
+                    . ' dan relasinya tidak ikut dipindahkan.';
+            }
+        }
+
         return redirect()
             ->route('customers.index', ['tab' => $tab])
-            ->with('success', 'Customer berhasil diupdate');
+            ->with('success', $message);
     }
 
     public function destroy(Request $request, Customer $customer)
@@ -245,6 +274,54 @@ class CustomerController extends Controller
         return redirect()
             ->route('customers.index', ['tab' => $tab])
             ->with('success', "Berhasil menghapus {$deleted} customer tab {$tab}.");
+    }
+
+    /**
+     * Jumlah data yang memakai kode customer ini. Dipakai untuk peringatan
+     * bahwa mengubah kode akan memutus relasi (tidak ada cascade).
+     *
+     * @return array{mapping:int,dbm:int,sales:int,outstanding:int,returns:int,total:int}
+     */
+    private function referenceCounts(Customer $customer): array
+    {
+        $code = (string) $customer->customer_code;
+        $isInternal = $customer->source_type === Customer::SOURCE_INTERNAL;
+
+        $mapping = $isInternal
+            ? DB::table('mapping_customers')->where('kode_internal', $code)->count()
+            : DB::table('mapping_customers')->where('kode_external', $code)->count();
+
+        $dbm = $isInternal
+            ? DB::table('dbm_receipts')->where('bill_to_id', $code)->count()
+            : DB::table('dbm_receipts')->where('bill_to_id_ext', $code)->count();
+
+        $sales = DB::table('detail_sales')
+            ->where('source_type', $customer->source_type)
+            ->where('customer_code', $code)
+            ->count()
+            + DB::table('detail_sale_items')
+                ->where('source_type', $customer->source_type)
+                ->where('customer_code', $code)
+                ->count()
+            + DB::table('recap_sales')
+                ->where('source_type', $customer->source_type)
+                ->where('customer_code', $code)
+                ->count();
+
+        $outstanding = $isInternal
+            ? 0
+            : DB::table('outstanding_invoices')->where('customer_no', $code)->count();
+
+        $returns = DB::table('sales_returns')->where('customer_code', $code)->count();
+
+        return [
+            'mapping' => $mapping,
+            'dbm' => $dbm,
+            'sales' => $sales,
+            'outstanding' => $outstanding,
+            'returns' => $returns,
+            'total' => $mapping + $dbm + $sales + $outstanding + $returns,
+        ];
     }
 
     private function resolveTab(Request $request): string

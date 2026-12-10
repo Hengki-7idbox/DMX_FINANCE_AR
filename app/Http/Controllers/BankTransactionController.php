@@ -25,6 +25,7 @@ class BankTransactionController extends Controller
             'period_month',
             'position',
             'status',
+            'document_internal',
             'q',
         ]);
 

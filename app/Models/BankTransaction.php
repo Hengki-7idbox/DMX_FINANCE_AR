@@ -66,6 +66,16 @@ class BankTransaction extends Model
             ->when($filters['period_month'] ?? null, fn ($q, $v) => $q->where('period_month', $v))
             ->when($filters['position'] ?? null, fn ($q, $v) => $q->where('position', $v))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
+            ->when(($filters['document_internal'] ?? null) === 'empty', function ($q) {
+                $q->where(function ($sub) {
+                    $sub->whereNull('document_internal')
+                        ->orWhereRaw("TRIM(document_internal) = ''");
+                });
+            })
+            ->when(($filters['document_internal'] ?? null) === 'filled', function ($q) {
+                $q->whereNotNull('document_internal')
+                    ->whereRaw("TRIM(document_internal) <> ''");
+            })
             ->when($filters['q'] ?? null, function ($q, $v) {
                 $q->where(function ($sub) use ($v) {
                     $like = '%' . $v . '%';
