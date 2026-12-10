@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Exports\ChinaGlobalExport;
 use App\Exports\ChinaReportExport;
 use App\Exports\OutstandingExport;
+use App\Exports\OutstandingTemplateExport;
 use App\Exports\StandardReportExport;
 use App\Imports\OutstandingInvoicesImport;
 use App\Models\Customer;
@@ -12,6 +13,8 @@ use App\Models\DetailSale;
 use App\Models\OutstandingInvoice;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Maatwebsite\Excel\Facades\Excel;
 use Maatwebsite\Excel\Validators\ValidationException;
 
@@ -19,6 +22,10 @@ class InvoiceController extends Controller
 {
     /** Jumlah kolom bulan pada China Report (sisa data masuk kolom catch-all). */
     private const CHINA_MONTH_COLUMNS = 9;
+
+    /** Import Outstanding bertahap: baris per request + folder file sementara. */
+    private const OUTSTANDING_IMPORT_CHUNK = 500;
+    private const OUTSTANDING_IMPORT_DIR = 'outstanding-imports';
 
     private const CHINA_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
@@ -596,6 +603,12 @@ class InvoiceController extends Controller
         ));
     }
 
+    /** Download template import Outstanding (header sesuai report Accurate). */
+    public function outstandingTemplate()
+    {
+        return Excel::download(new OutstandingTemplateExport(), 'template-import-outstanding.xlsx');
+    }
+
     /** Export Excel tab DB / Anomali (mengikuti filter bulan, tahun, status, dan customer). */
     public function outstandingExport(Request $request)
     {
@@ -799,6 +812,223 @@ class InvoiceController extends Controller
             return redirect()
                 ->route('invoices.outstanding')
                 ->with('error', 'Import gagal: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Tahap 1 import Outstanding bertahap: baca file & simpan baris sementara.
+     */
+    public function outstandingImportInit(Request $request)
+    {
+        $request->validate([
+            'file' => ['required', 'file', 'mimes:xlsx,xls', 'max:20480'],
+        ]);
+
+        ignore_user_abort(true);
+        set_time_limit(0);
+
+        try {
+            $rows = $this->readSpreadsheetRows($request->file('file')->getRealPath());
+
+            $importer = new OutstandingInvoicesImport();
+            $prepared = $importer->prepareRows($rows);
+            $dataRows = array_values(array_slice($prepared['rows'], $prepared['start']));
+
+            if ($dataRows === []) {
+                return response()->json(['ok' => false, 'message' => 'File tidak berisi baris data.'], 422);
+            }
+
+            $token = (string) Str::uuid();
+            $payload = [
+                'rows' => $dataRows,
+                'columns' => $importer->columns(),
+                'col_base' => $importer->colBase(),
+                'total' => count($dataRows),
+                'counts' => ['created' => 0, 'updated' => 0, 'skipped' => 0],
+            ];
+
+            $this->pruneOutstandingImportFiles();
+            $this->saveOutstandingImport($token, $payload);
+
+            return response()->json(['ok' => true, 'token' => $token, 'total' => count($dataRows)]);
+        } catch (\RuntimeException $e) {
+            return response()->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json(['ok' => false, 'message' => 'Gagal membaca file: ' . $e->getMessage()], 422);
+        }
+    }
+
+    /**
+     * Tahap 2: proses sebagian baris (dipanggil berulang oleh browser).
+     */
+    public function outstandingImportChunk(Request $request)
+    {
+        $data = $request->validate([
+            'token' => ['required', 'string', 'regex:/^[a-f0-9-]{36}$/'],
+            'offset' => ['required', 'integer', 'min:0'],
+        ]);
+
+        $token = $data['token'];
+        $payload = $this->loadOutstandingImport($token);
+
+        if ($payload === null) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Sesi import kedaluwarsa. Silakan upload ulang file.',
+            ], 422);
+        }
+
+        $offset = (int) $data['offset'];
+        $slice = array_slice($payload['rows'], $offset, self::OUTSTANDING_IMPORT_CHUNK);
+
+        if ($slice !== []) {
+            $importer = new OutstandingInvoicesImport();
+            $importer->useColumns($payload['columns'], $payload['col_base'] ?? null);
+            $result = $importer->importSlice($slice);
+
+            $payload['counts']['created'] += $result['created'];
+            $payload['counts']['updated'] += $result['updated'];
+            $payload['counts']['skipped'] += $result['skipped'];
+
+            $this->saveOutstandingImport($token, $payload);
+        }
+
+        $processed = min((int) $payload['total'], $offset + count($slice));
+
+        return response()->json([
+            'ok' => true,
+            'processed' => $processed,
+            'total' => (int) $payload['total'],
+            'counts' => $payload['counts'],
+            'done' => $processed >= (int) $payload['total'],
+        ]);
+    }
+
+    /**
+     * Tahap 3: finalisasi missing_count (invoice hilang 3x) + hapus file sementara.
+     */
+    public function outstandingImportFinish(Request $request)
+    {
+        $data = $request->validate([
+            'token' => ['required', 'string', 'regex:/^[a-f0-9-]{36}$/'],
+        ]);
+
+        $token = $data['token'];
+        $payload = $this->loadOutstandingImport($token);
+
+        if ($payload === null) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Sesi import kedaluwarsa. Silakan upload ulang file.',
+            ], 422);
+        }
+
+        $importer = new OutstandingInvoicesImport();
+        $importer->useColumns($payload['columns'], $payload['col_base'] ?? null);
+
+        $present = [];
+        foreach ($payload['rows'] as $row) {
+            $no = $importer->invoiceNumber((array) $row);
+            if ($no !== '') {
+                $present[] = $no;
+            }
+        }
+        $present = array_values(array_unique($present));
+
+        if ($present === []) {
+            return response()->json(['ok' => false, 'message' => 'Tidak ada nomor invoice yang bisa diproses.'], 422);
+        }
+
+        DB::transaction(function () use ($present) {
+            OutstandingInvoice::query()->update(['missing_count' => DB::raw('missing_count + 1')]);
+            foreach (array_chunk($present, 1000) as $chunk) {
+                OutstandingInvoice::whereIn('invoice_no', $chunk)->update(['missing_count' => 0]);
+            }
+
+            OutstandingInvoice::where('exception_type', 'sudah_bayar')
+                ->whereNotIn('invoice_no', $present)
+                ->update(['exception_type' => null, 'exception_at' => null]);
+
+            OutstandingInvoice::where('missing_count', '>=', 3)->delete();
+        });
+
+        $counts = $payload['counts'] ?? ['created' => 0, 'updated' => 0, 'skipped' => 0];
+        Storage::disk('local')->delete($this->outstandingImportPath($token));
+
+        return response()->json([
+            'ok' => true,
+            'created' => (int) ($counts['created'] ?? 0),
+            'updated' => (int) ($counts['updated'] ?? 0),
+            'skipped' => (int) ($counts['skipped'] ?? 0),
+            'present' => count($present),
+        ]);
+    }
+
+    /** Baca seluruh sheet sebagai baris teks (header + data). */
+    private function readSpreadsheetRows(string $path): array
+    {
+        $reader = \PhpOffice\PhpSpreadsheet\IOFactory::createReaderForFile($path);
+        $reader->setReadDataOnly(true);
+        $spreadsheet = $reader->load($path);
+        $sheet = $spreadsheet->getActiveSheet();
+
+        $highestRow = (int) $sheet->getHighestRow();
+        $highestCol = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($sheet->getHighestColumn());
+
+        $rows = [];
+        for ($r = 1; $r <= $highestRow; $r++) {
+            $line = [];
+            for ($c = 1; $c <= $highestCol; $c++) {
+                $coordinate = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($c) . $r;
+                $line[] = $sheet->getCell($coordinate)->getFormattedValue();
+            }
+            $rows[] = $line;
+        }
+
+        $spreadsheet->disconnectWorksheets();
+
+        return $rows;
+    }
+
+    private function outstandingImportPath(string $token): string
+    {
+        return self::OUTSTANDING_IMPORT_DIR . '/' . $token . '.json';
+    }
+
+    private function loadOutstandingImport(string $token): ?array
+    {
+        $disk = Storage::disk('local');
+        $path = $this->outstandingImportPath($token);
+
+        if (! $disk->exists($path)) {
+            return null;
+        }
+
+        $decoded = json_decode((string) $disk->get($path), true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    private function saveOutstandingImport(string $token, array $payload): void
+    {
+        Storage::disk('local')->put(
+            $this->outstandingImportPath($token),
+            json_encode($payload, JSON_UNESCAPED_UNICODE)
+        );
+    }
+
+    /** Hapus file sementara import yang lebih dari 2 jam (sesi gagal/ditinggal). */
+    private function pruneOutstandingImportFiles(): void
+    {
+        $disk = Storage::disk('local');
+        $limit = now()->subHours(2)->getTimestamp();
+
+        foreach ($disk->files(self::OUTSTANDING_IMPORT_DIR) as $file) {
+            if ($disk->lastModified($file) < $limit) {
+                $disk->delete($file);
+            }
         }
     }
 

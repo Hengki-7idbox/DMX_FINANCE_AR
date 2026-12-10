@@ -21,17 +21,25 @@ return [
             'label' => 'Master Data',
             'pages' => [
                 'customers' => 'Customer',
+                'suppliers' => 'Supplier / Vendor',
                 'customer-groups' => 'Group Customer',
                 'recap-sales' => 'Recap Sales',
                 'retur-sales' => 'Retur Sales',
                 'detail-sales' => 'Detail Sales',
                 'faktur-pajak' => 'Faktur Pajak',
                 'mapping-customers' => 'Mapping Customer',
+                'mapping-suppliers' => 'Mapping Supplier / Vendor',
                 'mapping-accounts' => 'Mapping Akun',
                 'mapping-products' => 'Mapping Product',
                 'mapping-units' => 'Mapping Unit',
                 'coretax-item-codes' => 'Kode Barang/Jasa',
                 'coretax-keywords' => 'Kata Kunci Coretax',
+            ],
+        ],
+        'internal' => [
+            'label' => 'Internal',
+            'pages' => [
+                'internal-payments' => 'Payment',
             ],
         ],
         'penerimaan-barang' => [

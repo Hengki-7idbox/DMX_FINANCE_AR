@@ -28,6 +28,9 @@ class OutstandingInvoicesImport implements ToCollection, WithChunkReading
     private bool $headerFound = false;
     private ?int $colBase = null;
 
+    /** @var array<string,int|null> kolom importer => index kolom (null = pakai offset lama) */
+    private array $columns = [];
+
     /** @var array<int,string> invoice_no yang ADA di file import */
     private array $presentNos = [];
 
@@ -38,66 +41,130 @@ class OutstandingInvoicesImport implements ToCollection, WithChunkReading
 
     public function collection(Collection $rows): void
     {
-        $rows = $rows->map(fn ($row) => $this->rowToArray($row))->values();
-
-        $start = 0;
         if (! $this->headerFound) {
-            $header = $this->detectHeader($rows);
-            if ($header === null) {
+            try {
+                $prepared = $this->prepareRows($rows->all());
+            } catch (\RuntimeException $e) {
                 $this->skipped += $rows->count();
+
                 return;
             }
-            $this->headerFound = true;
-            $this->colBase = $header['col'];
-            $start = $header['row'] + 1;
+
+            $slice = array_slice($prepared['rows'], $prepared['start']);
+        } else {
+            $slice = $rows->map(fn ($row) => $this->rowToArray($row))->values()->all();
         }
 
-        for ($i = $start; $i < $rows->count(); $i++) {
-            $row = $rows[$i] ?? null;
+        $result = $this->importSlice($slice);
+
+        $this->created += $result['created'];
+        $this->updated += $result['updated'];
+        $this->skipped += $result['skipped'];
+        array_push($this->presentNos, ...$result['present']);
+    }
+
+    /**
+     * Siapkan baris mentah menjadi data siap-import + posisi baris data pertama.
+     *
+     * @param  array<int,mixed>  $rawRows
+     * @return array{rows:array<int,array<int,mixed>>,start:int}
+     */
+    public function prepareRows(array $rawRows): array
+    {
+        $rows = array_map(fn ($row) => $this->rowToArray($row), $rawRows);
+
+        $header = $this->detectHeader(collect($rows));
+        if ($header === null) {
+            throw new \RuntimeException('Header "Customer No." tidak ditemukan. Pastikan file export Outstanding Invoices dari Accurate.');
+        }
+
+        $this->headerFound = true;
+        $this->colBase = $header['col'];
+
+        return ['rows' => array_values($rows), 'start' => $header['row'] + 1];
+    }
+
+    /**
+     * Pakai kembali kolom hasil prepareRows pada request berikutnya.
+     *
+     * @param  array<string,int|null>  $columns
+     */
+    public function useColumns(array $columns, ?int $colBase = null): void
+    {
+        $this->columns = $columns;
+        $this->colBase = $colBase;
+        $this->headerFound = true;
+    }
+
+    /** @return array<string,int|null> */
+    public function columns(): array
+    {
+        return $this->columns;
+    }
+
+    public function colBase(): ?int
+    {
+        return $this->colBase;
+    }
+
+    /**
+     * Proses sekumpulan baris data (tanpa header). Idempoten per invoice_no.
+     *
+     * @param  array<int,array<int,mixed>>  $rows
+     * @return array{created:int,updated:int,skipped:int,present:array<int,string>}
+     */
+    public function importSlice(array $rows): array
+    {
+        $created = 0;
+        $updated = 0;
+        $skipped = 0;
+        $present = [];
+
+        foreach ($rows as $i => $row) {
             if (! is_array($row)) {
-                $this->skipped++;
+                $skipped++;
                 continue;
             }
 
-            $invoiceNo = $this->clean($row[$this->col(8)] ?? null);
-            $customerNo = $this->clean($row[$this->col(0)] ?? null);
+            $invoiceNo = $this->invoiceNumber($row);
+            $customerNo = $this->decodeLegacyText($this->clean($this->cell($row, 'customer_no', 0)));
 
             if ($invoiceNo === '') {
-                $this->skipped++;
+                $skipped++;
                 continue;
             }
 
             if ($this->isFooter($row)) {
-                $this->skipped++;
+                $skipped++;
                 continue;
             }
 
             try {
                 $data = [
                     'customer_no' => $this->limit($customerNo, 50),
-                    'customer_name' => $this->limit($this->clean($row[$this->col(2)] ?? null), 255),
-                    'customer_suspended' => $this->limit($this->clean($row[$this->col(4)] ?? null), 50),
-                    'terms_net_days' => $this->parseInt($row[$this->col(6)] ?? null),
-                    'invoice_date' => $this->parseDate($row[$this->col(10)] ?? null),
-                    'due_date' => $this->parseDate($row[$this->col(12)] ?? null),
-                    'invoice_amount' => $this->parseAmount($row[$this->col(14)] ?? null),
-                    'prime_owing' => $this->parseAmount($row[$this->col(16)] ?? null),
-                    'tax_owing' => $this->parseAmount($row[$this->col(18)] ?? null),
-                    'age_from_due' => $this->parseAge($row[$this->col(20)] ?? null),
-                    'credit_limit' => $this->parseAmount($row[$this->col(22)] ?? null),
+                    'customer_name' => $this->limit($this->decodeLegacyText($this->clean($this->cell($row, 'customer_name', 2))), 255),
+                    'customer_suspended' => $this->limit($this->clean($this->cell($row, 'customer_suspended', 4)), 50),
+                    'terms_net_days' => $this->parseInt($this->cell($row, 'terms_net_days', 6)),
+                    'invoice_date' => $this->parseDate($this->cell($row, 'invoice_date', 10)),
+                    'due_date' => $this->parseDate($this->cell($row, 'due_date', 12)),
+                    'invoice_amount' => $this->parseAmount($this->cell($row, 'invoice_amount', 14)),
+                    'prime_owing' => $this->parseAmount($this->cell($row, 'prime_owing', 16)),
+                    'tax_owing' => $this->parseAmount($this->cell($row, 'tax_owing', 18)),
+                    'age_from_due' => $this->parseAge($this->cell($row, 'age_from_due', 20)),
+                    'credit_limit' => $this->parseAmount($this->cell($row, 'credit_limit', 22)),
                 ];
 
                 $model = OutstandingInvoice::updateOrCreate(
-                    ['invoice_no' => $this->limit($invoiceNo, 50)],
+                    ['invoice_no' => $invoiceNo],
                     $data
                 );
 
-                $model->wasRecentlyCreated ? $this->created++ : $this->updated++;
-                $this->presentNos[] = $model->invoice_no;
+                $model->wasRecentlyCreated ? $created++ : $updated++;
+                $present[] = $model->invoice_no;
             } catch (\Illuminate\Database\QueryException $e) {
                 throw $e;
             } catch (\Throwable $e) {
-                $this->skipped++;
+                $skipped++;
                 Log::warning('OutstandingInvoicesImport: baris dilewati', [
                     'invoice_no' => $invoiceNo,
                     'row' => $i,
@@ -105,6 +172,14 @@ class OutstandingInvoicesImport implements ToCollection, WithChunkReading
                 ]);
             }
         }
+
+        return compact('created', 'updated', 'skipped', 'present');
+    }
+
+    /** Nomor invoice dari satu baris data (dipakai juga saat finish import bertahap). */
+    public function invoiceNumber(array $row): string
+    {
+        return $this->limit($this->clean($this->cell($row, 'invoice_no', 8)), 50);
     }
 
     private function col(int $offset): int
@@ -122,15 +197,84 @@ class OutstandingInvoicesImport implements ToCollection, WithChunkReading
                 continue;
             }
 
+            $normalized = [];
             foreach ($row as $col => $cell) {
-                $normalized = strtolower(trim((string) $cell));
-                if ($normalized === 'customer no.' || $normalized === 'customer no') {
-                    return ['row' => $index, 'col' => $col];
+                $label = $this->normalizeHeader($cell);
+                if ($label !== '' && ! array_key_exists($label, $normalized)) {
+                    $normalized[$label] = (int) $col;
+                }
+            }
+
+            if (! isset($normalized['customer no'])) {
+                continue;
+            }
+
+            $this->columns = $this->resolveColumns($normalized);
+
+            return ['row' => $index, 'col' => $normalized['customer no']];
+        }
+
+        return null;
+    }
+
+    private function normalizeHeader(mixed $cell): string
+    {
+        if (is_object($cell) && method_exists($cell, 'getPlainText')) {
+            $cell = $cell->getPlainText();
+        }
+
+        $value = strtolower(trim((string) $cell));
+        $value = preg_replace('/\s+/', ' ', $value) ?? $value;
+
+        return rtrim($value, " .:\t\n\r");
+    }
+
+    /**
+     * Petakan header yang dikenal ke index kolomnya. Kolom yang tidak ada di
+     * header akan memakai offset lama (export Accurate yang renggang).
+     *
+     * @param  array<string,int>  $normalized
+     * @return array<string,int|null>
+     */
+    private function resolveColumns(array $normalized): array
+    {
+        $aliases = [
+            'customer_no' => ['customer no', 'customer code', 'kode customer'],
+            'customer_name' => ['customer name', 'nama customer', 'nama pelanggan'],
+            'customer_suspended' => ['customer suspended', 'suspended', 'status'],
+            'terms_net_days' => ['terms net days', 'terms', 'termin'],
+            'invoice_no' => ['invoice no', 'no invoice', 'invoice number'],
+            'invoice_date' => ['invoice date', 'tanggal invoice'],
+            'due_date' => ['due date', 'tanggal jatuh tempo'],
+            'invoice_amount' => ['invoice amount', 'nilai invoice'],
+            'prime_owing' => ['prime owing', 'sisa pokok'],
+            'tax_owing' => ['tax owing', 'sisa ppn'],
+            'age_from_due' => ['age fr due', 'age from due', 'umur'],
+            'credit_limit' => ['customer credit limit', 'credit limit', 'limit kredit'],
+        ];
+
+        $resolved = [];
+        foreach ($aliases as $key => $names) {
+            $resolved[$key] = null;
+            foreach ($names as $name) {
+                if (isset($normalized[$name])) {
+                    $resolved[$key] = $normalized[$name];
+                    break;
                 }
             }
         }
 
-        return null;
+        return $resolved;
+    }
+
+    /** Ambil nilai sel berdasarkan nama kolom; fallback ke offset lama. */
+    private function cell(array $row, string $key, int $legacyOffset): mixed
+    {
+        $col = $this->columns[$key] ?? null;
+
+        return $col !== null
+            ? ($row[$col] ?? null)
+            : ($row[$this->col($legacyOffset)] ?? null);
     }
 
     private function isFooter(array $row): bool
@@ -201,6 +345,45 @@ class OutstandingInvoicesImport implements ToCollection, WithChunkReading
     private function limit(string $value, int $max): string
     {
         return mb_strlen($value) > $max ? mb_substr($value, 0, $max) : $value;
+    }
+
+    /**
+     * Perbaiki teks warisan export Accurate lama yang menyimpan nama China
+     * sebagai byte GBK di dalam string Latin-1 (mis. "ÑÅ¼Ó´ï¸»" -> "雅加达富鲁玉").
+     * Hanya diterapkan bila hasil decode valid dan mengandung karakter Han.
+     */
+    private function decodeLegacyText(string $value): string
+    {
+        if ($value === '') {
+            return $value;
+        }
+
+        if (! preg_match('/[^\x20-\x7E]/', $value)) {
+            return $value;
+        }
+
+        $raw = @mb_convert_encoding($value, 'ISO-8859-1', 'UTF-8');
+
+        if (! is_string($raw) || $raw === '' || $raw === $value) {
+            return $value;
+        }
+
+        $decoded = @mb_convert_encoding($raw, 'UTF-8', 'GBK');
+
+        if (! is_string($decoded) || $decoded === '' || ! mb_check_encoding($decoded, 'UTF-8')) {
+            return $value;
+        }
+
+        if (! preg_match('/\p{Han}/u', $decoded)) {
+            return $value;
+        }
+
+        // Pastikan decode bisa dikembalikan ke byte asal (tidak ada substitusi karakter).
+        if (@mb_convert_encoding($decoded, 'GBK', 'UTF-8') !== $raw) {
+            return $value;
+        }
+
+        return $decoded;
     }
 
     private function parseInt(mixed $value): ?int

@@ -8,6 +8,12 @@
                 </svg>
                 Import Outstanding
             </x-button>
+            <x-button variant="outline" onclick="window.location='{{ route('invoices.outstanding.template') }}'">
+                <svg class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1M12 4v12m0 0l-4-4m4 4l4-4" />
+                </svg>
+                Download Template
+            </x-button>
             @endif
             <x-button type="button" id="btn_export_outstanding" onclick="exportOutstandingExcel()">
                 <svg class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -152,16 +158,28 @@
                 Upload file Accurate <strong>Outstanding Invoices</strong> (.xls/.xlsx). Nomor invoice yang sama akan
                 <strong>diperbarui</strong> (bukan ditambah).
             </p>
-            <form action="{{ route('invoices.outstanding.import') }}" method="POST" enctype="multipart/form-data">
+            <form id="form_import_outstanding" action="{{ route('invoices.outstanding.import') }}" method="POST" enctype="multipart/form-data">
                 @csrf
-                <div class="py-4">
+                <div id="import_outstanding_fields" class="py-4">
                     <label for="file_outstanding" class="block text-sm font-medium text-muted-foreground mb-2">File Excel</label>
                     <input type="file" id="file_outstanding" name="file" accept=".xlsx,.xls" required
                            class="block w-full text-sm text-muted-foreground file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-primary file:text-primary-foreground hover:file:bg-primary/90 cursor-pointer" />
                 </div>
+
+                <div id="import_outstanding_progress" class="hidden py-4">
+                    <div class="mb-1 flex items-center justify-between text-xs text-muted-foreground">
+                        <span id="import_progress_text">Membaca file…</span>
+                        <span id="import_progress_pct">0%</span>
+                    </div>
+                    <div class="h-2 w-full overflow-hidden rounded-full bg-border">
+                        <div id="import_progress_bar" class="h-full rounded-full bg-primary transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                    <div id="import_progress_detail" class="mt-2 text-xs text-muted-foreground">Jangan tutup halaman ini.</div>
+                </div>
+
                 <div class="modal-action">
-                    <button type="submit" class="btn btn-primary">Upload & Import</button>
-                    <button type="button" class="btn btn-ghost" onclick="document.getElementById('import_outstanding_modal').close()">Batal</button>
+                    <button type="submit" id="btn_import_outstanding" class="btn btn-primary">Upload & Import</button>
+                    <button type="button" id="btn_import_cancel" class="btn btn-ghost" onclick="document.getElementById('import_outstanding_modal').close()">Batal</button>
                 </div>
             </form>
         </div>
@@ -176,6 +194,149 @@
         var MODE = @json($mode);
         var EXCEPTION_URL = @json(route('invoices.outstanding.exception'));
         var EXCEPTION_CSRF = @json(csrf_token());
+
+        // ==== Import Outstanding bertahap (progress bar) ====
+        var IMPORT_INIT_URL = @json(route('invoices.outstanding.import.init'));
+        var IMPORT_CHUNK_URL = @json(route('invoices.outstanding.import.chunk'));
+        var IMPORT_FINISH_URL = @json(route('invoices.outstanding.import.finish'));
+        var IMPORT_CSRF = @json(csrf_token());
+
+        (function () {
+            var form = document.getElementById('form_import_outstanding');
+            if (!form) return;
+
+            var modal = document.getElementById('import_outstanding_modal');
+            var fileInput = document.getElementById('file_outstanding');
+            var fields = document.getElementById('import_outstanding_fields');
+            var progress = document.getElementById('import_outstanding_progress');
+            var bar = document.getElementById('import_progress_bar');
+            var pct = document.getElementById('import_progress_pct');
+            var text = document.getElementById('import_progress_text');
+            var detail = document.getElementById('import_progress_detail');
+            var submitBtn = document.getElementById('btn_import_outstanding');
+            var cancelBtn = document.getElementById('btn_import_cancel');
+            var busy = false;
+
+            function setBusy(v) {
+                busy = v;
+                submitBtn.disabled = v;
+                cancelBtn.disabled = v;
+            }
+
+            function showProgress(show) {
+                fields.classList.toggle('hidden', show);
+                progress.classList.toggle('hidden', !show);
+            }
+
+            function updateProgress(processed, total, counts) {
+                var p = total > 0 ? Math.round(processed / total * 100) : 0;
+                bar.style.width = p + '%';
+                pct.textContent = p + '%';
+                text.textContent = 'Mengimport ' + processed.toLocaleString('id-ID')
+                    + ' / ' + total.toLocaleString('id-ID') + ' baris';
+                if (counts) {
+                    detail.textContent = 'dibuat ' + Number(counts.created || 0).toLocaleString('id-ID')
+                        + ' · diperbarui ' + Number(counts.updated || 0).toLocaleString('id-ID')
+                        + ' · dilewati ' + Number(counts.skipped || 0).toLocaleString('id-ID');
+                }
+            }
+
+            function readJson(res) {
+                return res.json().then(function (j) { return { ok: res.ok, body: j }; });
+            }
+
+            function postForm(url, formData) {
+                return fetch(url, {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': IMPORT_CSRF },
+                    body: formData
+                }).then(readJson);
+            }
+
+            function postJson(url, payload) {
+                return fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': IMPORT_CSRF
+                    },
+                    body: JSON.stringify(payload)
+                }).then(readJson);
+            }
+
+            function fail(message) {
+                setBusy(false);
+                showProgress(true);
+                text.textContent = 'Import gagal';
+                detail.className = 'mt-2 text-xs text-destructive';
+                detail.textContent = message;
+                cancelBtn.disabled = false;
+                cancelBtn.textContent = 'Tutup';
+            }
+
+            form.addEventListener('submit', function (e) {
+                e.preventDefault();
+                if (busy || !fileInput.files.length) return;
+
+                setBusy(true);
+                showProgress(true);
+                bar.className = 'h-full rounded-full bg-primary transition-all duration-300';
+                bar.style.width = '0%';
+                pct.textContent = '0%';
+                text.textContent = 'Membaca file…';
+                detail.className = 'mt-2 text-xs text-muted-foreground';
+                detail.textContent = 'Jangan tutup halaman ini.';
+
+                var fd = new FormData();
+                fd.append('file', fileInput.files[0]);
+                fd.append('_token', IMPORT_CSRF);
+
+                postForm(IMPORT_INIT_URL, fd).then(function (r) {
+                    if (!r.ok || !r.body.ok) throw new Error(r.body.message || 'Gagal membaca file.');
+
+                    var token = r.body.token;
+                    var total = Number(r.body.total || 0);
+                    var processed = 0;
+                    updateProgress(processed, total, null);
+
+                    function nextChunk() {
+                        if (processed >= total) return Promise.resolve();
+                        return postJson(IMPORT_CHUNK_URL, { token: token, offset: processed }).then(function (c) {
+                            if (!c.ok || !c.body.ok) throw new Error(c.body.message || 'Gagal memproses data.');
+                            processed = Number(c.body.processed || 0);
+                            updateProgress(processed, total, c.body.counts);
+                            return nextChunk();
+                        });
+                    }
+
+                    return nextChunk()
+                        .then(function () {
+                            text.textContent = 'Menyelesaikan…';
+                            return postJson(IMPORT_FINISH_URL, { token: token });
+                        })
+                        .then(function (f) {
+                            if (!f.ok || !f.body.ok) throw new Error(f.body.message || 'Gagal menyelesaikan import.');
+                            bar.style.width = '100%';
+                            pct.textContent = '100%';
+                            text.textContent = 'Selesai';
+                            detail.textContent = 'Dibuat ' + Number(f.body.created || 0).toLocaleString('id-ID')
+                                + ' · diperbarui ' + Number(f.body.updated || 0).toLocaleString('id-ID')
+                                + ' · dilewati ' + Number(f.body.skipped || 0).toLocaleString('id-ID')
+                                + '. Memuat ulang halaman…';
+                            setTimeout(function () { window.location.reload(); }, 1500);
+                        });
+                }).catch(function (err) {
+                    fail(err && err.message ? err.message : 'Gagal menghubungi server.');
+                });
+            });
+
+            if (modal) {
+                modal.addEventListener('cancel', function (e) {
+                    if (busy) e.preventDefault();
+                });
+            }
+        })();
 
         function formatRp(value) {
             var n = Number(value || 0);

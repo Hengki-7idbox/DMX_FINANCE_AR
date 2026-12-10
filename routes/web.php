@@ -5,6 +5,10 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\CustomerXmlImportController;
 use App\Http\Controllers\CustomerGroupController;
+use App\Http\Controllers\SupplierController;
+use App\Http\Controllers\SupplierXmlImportController;
+use App\Http\Controllers\SupplierExcelImportController;
+use App\Http\Controllers\SupplierAccurateSyncController;
 use App\Http\Controllers\PaymentTermController;
 use App\Http\Controllers\BankAccountController;
 use App\Http\Controllers\RecapSaleController;
@@ -12,6 +16,7 @@ use App\Http\Controllers\SalesReturnController;
 use App\Http\Controllers\DetailSaleController;
 use App\Http\Controllers\FakturPajakController;
 use App\Http\Controllers\MappingCustomerController;
+use App\Http\Controllers\MappingSupplierController;
 use App\Http\Controllers\MappingAccountController;
 use App\Http\Controllers\MappingProductController;
 use App\Http\Controllers\MappingUnitController;
@@ -20,6 +25,7 @@ use App\Http\Controllers\CoretaxKeywordController;
 use App\Http\Controllers\TaxXmlExternalController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\InternalPaymentController;
 use App\Http\Controllers\PelunasanDbmController;
 use App\Http\Controllers\BankTransactionController;
 use App\Http\Controllers\ReconciliationController;
@@ -52,6 +58,17 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::get('customers/import/template', [CustomerController::class, 'importTemplate'])->name('customers.import.template');
     Route::delete('customers/clear', [CustomerController::class, 'clear'])->name('customers.clear');
     Route::resource('customers', CustomerController::class);
+    Route::post('suppliers/import-xml/init', [SupplierXmlImportController::class, 'init'])->name('suppliers.import-xml.init');
+    Route::post('suppliers/import-xml/chunk', [SupplierXmlImportController::class, 'chunk'])->name('suppliers.import-xml.chunk');
+    Route::post('suppliers/import-xml/finish', [SupplierXmlImportController::class, 'finish'])->name('suppliers.import-xml.finish');
+    Route::post('suppliers/import-excel/init', [SupplierExcelImportController::class, 'init'])->name('suppliers.import-excel.init');
+    Route::post('suppliers/import-excel/chunk', [SupplierExcelImportController::class, 'chunk'])->name('suppliers.import-excel.chunk');
+    Route::post('suppliers/import-excel/finish', [SupplierExcelImportController::class, 'finish'])->name('suppliers.import-excel.finish');
+    Route::post('suppliers/sync-accurate/init', [SupplierAccurateSyncController::class, 'init'])->name('suppliers.sync-accurate.init');
+    Route::post('suppliers/sync-accurate/chunk', [SupplierAccurateSyncController::class, 'chunk'])->name('suppliers.sync-accurate.chunk');
+    Route::post('suppliers/sync-accurate/finish', [SupplierAccurateSyncController::class, 'finish'])->name('suppliers.sync-accurate.finish');
+    Route::delete('suppliers/clear', [SupplierController::class, 'clear'])->name('suppliers.clear');
+    Route::resource('suppliers', SupplierController::class);
     Route::resource('customer-groups', CustomerGroupController::class);
     Route::resource('payment-terms', PaymentTermController::class);
     Route::resource('bank-accounts', BankAccountController::class);
@@ -92,6 +109,13 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::delete('mapping-customers/clear', [MappingCustomerController::class, 'clear'])->name('mapping-customers.clear');
     Route::put('mapping-customers/{mappingCustomer}', [MappingCustomerController::class, 'update'])->name('mapping-customers.update');
     Route::delete('mapping-customers/{mappingCustomer}', [MappingCustomerController::class, 'destroy'])->name('mapping-customers.destroy');
+    Route::get('mapping-suppliers', [MappingSupplierController::class, 'index'])->name('mapping-suppliers.index');
+    Route::get('mapping-suppliers/lookup', [MappingSupplierController::class, 'lookup'])->name('mapping-suppliers.lookup');
+    Route::post('mapping-suppliers', [MappingSupplierController::class, 'store'])->name('mapping-suppliers.store');
+    Route::post('mapping-suppliers/import', [MappingSupplierController::class, 'import'])->name('mapping-suppliers.import');
+    Route::delete('mapping-suppliers/clear', [MappingSupplierController::class, 'clear'])->name('mapping-suppliers.clear');
+    Route::put('mapping-suppliers/{mappingSupplier}', [MappingSupplierController::class, 'update'])->name('mapping-suppliers.update');
+    Route::delete('mapping-suppliers/{mappingSupplier}', [MappingSupplierController::class, 'destroy'])->name('mapping-suppliers.destroy');
     Route::get('mapping-accounts', [MappingAccountController::class, 'index'])->name('mapping-accounts.index');
     Route::get('mapping-accounts/create', [MappingAccountController::class, 'create'])->name('mapping-accounts.create');
     Route::post('mapping-accounts', [MappingAccountController::class, 'store'])->name('mapping-accounts.store');
@@ -159,7 +183,12 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     // Piutang
     Route::get('invoices/outstanding', [InvoiceController::class, 'outstanding'])->name('invoices.outstanding');
     Route::get('invoices/outstanding/export', [InvoiceController::class, 'outstandingExport'])->name('invoices.outstanding.export');
+    Route::get('invoices/outstanding/template', [InvoiceController::class, 'outstandingTemplate'])
+        ->name('invoices.outstanding.template');
     Route::post('invoices/outstanding/import', [InvoiceController::class, 'importOutstanding'])->name('invoices.outstanding.import');
+    Route::post('invoices/outstanding/import/init', [InvoiceController::class, 'outstandingImportInit'])->name('invoices.outstanding.import.init');
+    Route::post('invoices/outstanding/import/chunk', [InvoiceController::class, 'outstandingImportChunk'])->name('invoices.outstanding.import.chunk');
+    Route::post('invoices/outstanding/import/finish', [InvoiceController::class, 'outstandingImportFinish'])->name('invoices.outstanding.import.finish');
     Route::post('invoices/outstanding/exception', [InvoiceController::class, 'setException'])->name('invoices.outstanding.exception');
     Route::get('invoices/anomali', [InvoiceController::class, 'anomali'])->name('invoices.anomali');
     Route::get('invoices/standard-report', [InvoiceController::class, 'standardReport'])->name('invoices.standard-report');
@@ -183,6 +212,12 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::post('pelunasan-dbm/delete-uploads', [PelunasanDbmController::class, 'deleteUploads'])->name('pelunasan-dbm.delete-uploads');
     Route::post('pelunasan-dbm/delete-range', [PelunasanDbmController::class, 'deleteRange'])->name('pelunasan-dbm.delete-range');
     Route::post('pelunasan-dbm/sync-status', [PelunasanDbmController::class, 'syncStatus'])->name('pelunasan-dbm.sync-status');
+
+    // Internal
+    Route::get('internal/payments', [InternalPaymentController::class, 'index'])->name('internal-payments.index');
+    Route::post('internal/payments/import', [InternalPaymentController::class, 'import'])->name('internal-payments.import');
+    Route::delete('internal/payments/clear', [InternalPaymentController::class, 'clear'])->name('internal-payments.clear');
+    Route::get('internal/payments/{payment}', [InternalPaymentController::class, 'detail'])->name('internal-payments.detail');
 
     Route::get('payments', [PaymentController::class, 'index'])->name('payments.index');
     Route::post('payments/upload', [PaymentController::class, 'uploadXml'])->name('payments.upload');
