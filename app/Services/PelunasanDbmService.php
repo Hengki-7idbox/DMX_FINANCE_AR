@@ -81,6 +81,9 @@ class PelunasanDbmService
                 } elseif ($r['payment_date'] === null) {
                     $status = DbmReceipt::STATUS_SKIPPED;
                     $message = 'Tanggal pembayaran kosong.';
+                } elseif ($dateProblem = $this->dateProblem($r['payment_date'])) {
+                    $status = DbmReceipt::STATUS_SKIPPED;
+                    $message = $dateProblem;
                 }
 
                 $bankAccount = $this->rules->bankAccount($r['bank_account'], $branch);
@@ -341,6 +344,24 @@ class PelunasanDbmService
                 $results[] = $base + [
                     'status' => 'skipped',
                     'message' => 'Bukan DBM (DKM) — tetap dilewati.',
+                ];
+                continue;
+            }
+
+            // Tanggal tidak wajar tidak boleh diaktifkan lagi hanya karena
+            // mapping customer sudah tersedia; XML harus diunggah ulang.
+            $dateProblem = $this->dateProblem($receipt->payment_date?->format('Y-m-d'));
+            if ($dateProblem !== null) {
+                if ($receipt->status !== DbmReceipt::STATUS_SKIPPED || $receipt->message !== $dateProblem) {
+                    $receipt->update([
+                        'status' => DbmReceipt::STATUS_SKIPPED,
+                        'message' => $dateProblem,
+                    ]);
+                }
+
+                $results[] = $base + [
+                    'status' => 'skipped',
+                    'message' => $dateProblem,
                 ];
                 continue;
             }
@@ -633,6 +654,8 @@ class PelunasanDbmService
         }
         if ($receipt->payment_date === null) {
             $issues[] = 'Tanggal pembayaran kosong.';
+        } elseif ($dateProblem = $this->dateProblem($receipt->payment_date->format('Y-m-d'))) {
+            $issues[] = $dateProblem;
         }
         if ((float) $receipt->cheque_amount <= 0) {
             $issues[] = 'Nilai chequeAmount <= 0.';
@@ -1177,6 +1200,27 @@ class PelunasanDbmService
     private function apiDate(?Carbon $date): ?string
     {
         return $date?->format('d/m/Y');
+    }
+
+    /**
+     * Tanggal yang jelas salah ketik (mis. tahun 4026) harus ditahan sebelum
+     * dikirim ke Accurate, karena Accurate menerima tahun tersebut apa adanya.
+     */
+    private function dateProblem(?string $date): ?string
+    {
+        $date = trim((string) $date);
+        if ($date === '') {
+            return null; // ditangani terpisah sebagai "tanggal kosong"
+        }
+
+        $year = (int) substr($date, 0, 4);
+        $maxYear = (int) now()->format('Y') + 1;
+
+        if ($year < 2000 || $year > $maxYear) {
+            return 'Tanggal pembayaran tidak wajar (' . $date . '). Periksa XML.';
+        }
+
+        return null;
     }
 
     private function parseApiDate(?string $value): ?Carbon
