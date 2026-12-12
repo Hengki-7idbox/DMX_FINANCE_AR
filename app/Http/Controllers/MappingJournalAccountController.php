@@ -49,6 +49,31 @@ class MappingJournalAccountController extends Controller
             }
         }
 
+        // Akun yang dipakai Jurnal Voucher External Lama juga harus muncul
+        // supaya bisa dimapping sebelum dikirim ke Accurate Online.
+        if (\Illuminate\Support\Facades\Schema::hasTable('journal_voucher_lines')) {
+            $jvRows = DB::table('journal_voucher_lines')
+                ->select(
+                    'account_internal as gl_account',
+                    DB::raw('COUNT(*) as line_count'),
+                    DB::raw('COALESCE(SUM(amount), 0) as total_amount')
+                )
+                ->whereNotNull('account_internal')
+                ->where('account_internal', '<>', '')
+                ->groupBy('account_internal')
+                ->get();
+
+            foreach ($jvRows as $row) {
+                $code = (string) $row->gl_account;
+                if (isset($usageRows[$code])) {
+                    $usageRows[$code]->line_count = (int) $usageRows[$code]->line_count + (int) $row->line_count;
+                    $usageRows[$code]->total_amount = (float) $usageRows[$code]->total_amount + (float) $row->total_amount;
+                } else {
+                    $usageRows[$code] = $row;
+                }
+            }
+        }
+
         $mappings = MappingJournalAccount::query()
             ->orderBy('kode_internal')
             ->get()

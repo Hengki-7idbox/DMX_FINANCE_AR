@@ -27,6 +27,7 @@ use App\Http\Controllers\TaxXmlExternalController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\InternalPaymentController;
+use App\Http\Controllers\JournalVoucherController;
 use App\Http\Controllers\PelunasanDbmController;
 use App\Http\Controllers\BankTransactionController;
 use App\Http\Controllers\ReconciliationController;
@@ -232,6 +233,14 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::post('internal/payments/{payment}/create-external', [InternalPaymentController::class, 'createExternal'])->name('internal-payments.create-external');
     Route::post('internal/payments/{payment}/revert-external', [InternalPaymentController::class, 'revertExternal'])->name('internal-payments.revert-external');
     Route::get('internal/payments/{payment}', [InternalPaymentController::class, 'detail'])->name('internal-payments.detail');
+
+    // Internal - Journal Voucher (External Lama: XML Accurate Desktop)
+    Route::get('internal/journal-vouchers', [JournalVoucherController::class, 'index'])->name('internal-journal-vouchers.index');
+    Route::post('internal/journal-vouchers/import', [JournalVoucherController::class, 'import'])->name('internal-journal-vouchers.import');
+    Route::post('internal/journal-vouchers/push', [JournalVoucherController::class, 'push'])->name('internal-journal-vouchers.push');
+    Route::post('internal/journal-vouchers/revert', [JournalVoucherController::class, 'revert'])->name('internal-journal-vouchers.revert');
+    Route::post('internal/journal-vouchers/refresh', [JournalVoucherController::class, 'refresh'])->name('internal-journal-vouchers.refresh');
+    Route::get('internal/journal-vouchers/{voucher}', [JournalVoucherController::class, 'detail'])->name('internal-journal-vouchers.detail');
 
     Route::get('payments', [PaymentController::class, 'index'])->name('payments.index');
     Route::post('payments/upload', [PaymentController::class, 'uploadXml'])->name('payments.upload');

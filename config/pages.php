@@ -41,6 +41,7 @@ return [
             'label' => 'Internal',
             'pages' => [
                 'internal-payments' => 'Payment',
+                'internal-journal-vouchers' => 'Journal Voucher',
             ],
         ],
         'penerimaan-barang' => [

@@ -103,8 +103,18 @@ class JournalAccountMappingService
             ->distinct()
             ->pluck('cash_bank_account');
 
+        $jvCodes = collect();
+        if (\Illuminate\Support\Facades\Schema::hasTable('journal_voucher_lines')) {
+            $jvCodes = DB::table('journal_voucher_lines')
+                ->whereNotNull('account_internal')
+                ->where('account_internal', '<>', '')
+                ->distinct()
+                ->pluck('account_internal');
+        }
+
         return $lineCodes
             ->merge($bankCodes)
+            ->merge($jvCodes)
             ->map(fn ($code) => trim((string) $code))
             ->filter()
             ->unique()
