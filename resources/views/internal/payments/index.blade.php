@@ -197,7 +197,8 @@
     <div class="mb-2 flex flex-wrap items-center gap-2">
         @if($tab === 'internal')
             <x-button size="sm" onclick="bulkCreate()">Create Payment Terpilih</x-button>
-            <span class="text-xs text-muted-foreground">Centang transaksi, lalu buat Pembayaran sekaligus. Dokumen yang sudah ada akan dilewati.</span>
+            <x-button variant="outline" size="sm" onclick="bulkCreatePeriod()">Create Payment Per Periode</x-button>
+            <span class="text-xs text-muted-foreground">Centang transaksi, atau buat semua transaksi pada periode/filter ini. Dokumen yang sudah ada akan dilewati dan statusnya diperbarui.</span>
         @else
             <x-button size="sm" onclick="refreshFiltered()">Refresh Semua Filter</x-button>
             <x-button variant="destructive" size="sm" onclick="bulkRevert()">Revert Terpilih</x-button>
@@ -212,7 +213,7 @@
                 <thead class="border-b border-border">
                     <tr>
                         <th class="h-10 w-8 px-2 text-left">
-                            <input type="checkbox" id="check_all" class="h-4 w-4 rounded border-border" title="Pilih semua" />
+                            <input type="checkbox" id="check_all" class="h-4 w-4 rounded border-border" title="Pilih semua di halaman ini" />
                         </th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">Aksi</th>
                         <th class="h-10 px-2 text-left font-medium text-muted-foreground">No. Dokumen</th>
@@ -251,7 +252,7 @@
                         @endphp
                         <tr class="border-b border-border transition-colors hover:bg-accent/50">
                             <td class="px-2 py-1.5">
-                                <input type="checkbox" class="row-check h-4 w-4 rounded border-border" value="{{ $payment->id }}" />
+                                <input type="checkbox" class="row-check h-4 w-4 rounded border-border" value="{{ $payment->id }}" data-eligible="{{ $canCreate ? '1' : '0' }}" />
                             </td>
                             <td class="px-2 py-1.5">
                                 <div class="flex items-center gap-1">
@@ -445,6 +446,11 @@
     <script>
         const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
         const filteredPaymentIds = @json($payments->pluck('id')->values()->all());
+        // ID seluruh transaksi siap dibuat pada filter ini (dihitung server,
+        // karena DataTables hanya menaruh baris halaman aktif di DOM).
+        const periodEligibleIds = @json($eligibleIds);
+        const periodFrom = @json($dari);
+        const periodTo = @json($sampai);
         const detailBase = @json(url('/internal/payments'));
         const bulkCreateUrl = @json(route('internal-payments.bulk-create-external'));
         const bulkRevertUrl = @json(route('internal-payments.bulk-revert-external'));
@@ -624,6 +630,10 @@
                     : ('Selesai. Sukses ' + totals.ok + ', dilewati ' + totals.skipped + ', gagal ' + totals.failed + '.');
 
                 setProgress('Selesai', total, total, summary, summary);
+
+                const log = document.getElementById('progress_log');
+                log.innerHTML += '<div class="mt-1"><a href="#" class="text-info underline" onclick="location.reload();return false;">Muat ulang halaman</a> untuk melihat status terbaru.</div>';
+                log.scrollTop = log.scrollHeight;
             } catch (error) {
                 setProgress('Gagal', processed, total, error.message || 'Terjadi kesalahan.', 'Error: ' + (error.message || ''));
             } finally {
@@ -641,6 +651,37 @@
                 return;
             }
             runBulk(bulkCreateUrl, ids, 10, 'Membuat Pembayaran...', 'create');
+        }
+
+        function periodLabel(value) {
+            const part = String(value || '').split('-');
+            return part.length === 3 ? (part[2] + '/' + part[1] + '/' + part[0]) : (value || '-');
+        }
+
+        function bulkCreatePeriod() {
+            // Pakai daftar dari server, bukan DOM: DataTables hanya merender halaman aktif.
+            const ids = (periodEligibleIds || []).map(function (id) { return Number(id); });
+            const total = filteredPaymentIds.length;
+            const skipped = Math.max(0, total - ids.length);
+            const label = periodLabel(periodFrom) + ' \u2013 ' + periodLabel(periodTo);
+
+            if (!total) {
+                alert('Tidak ada transaksi pada filter ini.');
+                return;
+            }
+
+            if (!ids.length) {
+                alert('Semua ' + total + ' transaksi pada filter ini sudah dibuat atau sudah ada di Accurate Online.');
+                return;
+            }
+
+            if (!confirm('Buat Pembayaran untuk ' + ids.length + ' transaksi periode ' + label + '?'
+                + (skipped > 0 ? '\n' + skipped + ' transaksi dilewati karena sudah dibuat/sudah ada/beda.' : '')
+                + '\nDokumen yang sudah ada di Accurate akan dilewati dan statusnya diperbarui.')) {
+                return;
+            }
+
+            runBulk(bulkCreateUrl, ids, 10, 'Membuat Pembayaran periode ' + label + '...', 'create');
         }
 
         function bulkRevert() {

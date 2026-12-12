@@ -236,26 +236,49 @@ class JournalVoucherService
 
         if (is_array($lookup['row'] ?? null)) {
             $row = $lookup['row'];
-            $isApp = $record->source === InternalPaymentExternal::SOURCE_APP && $record->pushed_at !== null;
-            $keepMismatch = $record->status === InternalPaymentExternal::STATUS_MISMATCH;
 
-            $record->update([
-                'accurate_id' => $row['id'] ?? $record->accurate_id,
-                'status' => $keepMismatch
-                    ? InternalPaymentExternal::STATUS_MISMATCH
-                    : ($isApp
-                        ? InternalPaymentExternal::STATUS_CREATED
-                        : InternalPaymentExternal::STATUS_EXISTS),
-                'source' => $isApp
-                    ? InternalPaymentExternal::SOURCE_APP
-                    : InternalPaymentExternal::SOURCE_EXISTING,
-                'synced_at' => now(),
-                'last_error' => null,
-                'reverted_at' => null,
-                'reverted_by' => null,
+            // JV sudah ada: jangan dibuat ulang, tetapi ambil detailnya supaya
+            // status lokal ikut akurat (sudah ada / beda), bukan hanya "ada".
+            $detailResult = $this->client->get('/accurate/api/' . self::MODULE . '/detail.do', [
+                'id' => (int) ($row['id'] ?? 0),
             ]);
 
+            if (($detailResult['ok'] ?? false) && (int) ($row['id'] ?? 0) > 0) {
+                $detail = $detailResult['body']['d'] ?? [];
+                if (isset($detail[0]) && is_array($detail[0])) {
+                    $detail = $detail[0];
+                }
+
+                $this->applyDetail($payment, $record, $row, is_array($detail) ? $detail : [], $userId);
+                $record->refresh();
+            } else {
+                // Detail tidak terbaca: tetap catat sebagai sudah ada.
+                $isApp = $record->source === InternalPaymentExternal::SOURCE_APP && $record->pushed_at !== null;
+                $keepMismatch = $record->status === InternalPaymentExternal::STATUS_MISMATCH;
+
+                $record->update([
+                    'accurate_id' => $row['id'] ?? $record->accurate_id,
+                    'status' => $keepMismatch
+                        ? InternalPaymentExternal::STATUS_MISMATCH
+                        : ($isApp
+                            ? InternalPaymentExternal::STATUS_CREATED
+                            : InternalPaymentExternal::STATUS_EXISTS),
+                    'source' => $isApp
+                        ? InternalPaymentExternal::SOURCE_APP
+                        : InternalPaymentExternal::SOURCE_EXISTING,
+                    'match_status' => InternalPaymentExternal::MATCH_UNKNOWN,
+                    'compare_note' => $detailResult['message'] ?? 'Detail Pembayaran tidak bisa dibaca.',
+                    'synced_at' => now(),
+                    'last_error' => null,
+                    'reverted_at' => null,
+                    'reverted_by' => null,
+                ]);
+            }
+
             $message = 'Pembayaran ' . $payment->jv_number . ' sudah ada di Accurate Online; tidak dibuat ulang.';
+            if ($record->status === InternalPaymentExternal::STATUS_MISMATCH && $record->compare_note) {
+                $message .= ' Perbedaan: ' . $record->compare_note;
+            }
             $this->log($payment, 'create', true, $message, $userId);
 
             return $this->result(true, $payment, $message, [

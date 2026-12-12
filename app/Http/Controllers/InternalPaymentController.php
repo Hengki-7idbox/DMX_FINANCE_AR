@@ -102,10 +102,28 @@ class InternalPaymentController extends Controller
             $externalSummary[$status]++;
         }
 
+        // DataTables hanya menyisakan baris halaman aktif di DOM, jadi daftar ID
+        // untuk "Create Payment Per Periode" harus dihitung di server.
+        $eligibleStatuses = [
+            InternalPaymentExternal::STATUS_NOT_CREATED,
+            InternalPaymentExternal::STATUS_FAILED,
+            InternalPaymentExternal::STATUS_REVERTED,
+        ];
+
+        $eligibleIds = $payments
+            ->filter(fn (InternalPayment $payment) => in_array(
+                $payment->external?->status ?: InternalPaymentExternal::STATUS_NOT_CREATED,
+                $eligibleStatuses,
+                true
+            ))
+            ->pluck('id')
+            ->values();
+
         $lastUpload = InternalPaymentUpload::latest('id')->first();
 
         return view('internal.payments.index', compact(
             'payments',
+            'eligibleIds',
             'accounts',
             'accountNames',
             'summary',

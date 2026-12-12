@@ -156,6 +156,22 @@ class JournalVoucherServiceTest extends TestCase
                 'row' => ['id' => 777, 'number' => 'JV-TEST-001'],
                 'message' => null,
             ]);
+        $client->shouldReceive('get')->once()
+            ->with('/accurate/api/other-payment/detail.do', ['id' => 777])
+            ->andReturn([
+                'ok' => true,
+                'status' => 200,
+                'body' => ['d' => [[
+                    'id' => 777,
+                    'number' => 'JV-TEST-001',
+                    'transDate' => '02/01/2026',
+                    'bank' => ['no' => '110101'],
+                    'detailAccount' => [
+                        ['account' => ['no' => '600602'], 'amount' => 100000],
+                    ],
+                ]]],
+                'message' => null,
+            ]);
         $client->shouldReceive('post')->never();
         $this->app->instance(AccurateApiClient::class, $client);
 
@@ -167,6 +183,7 @@ class JournalVoucherServiceTest extends TestCase
         $record = InternalPaymentExternal::where('internal_payment_id', $payment->id)->firstOrFail();
         $this->assertSame(InternalPaymentExternal::STATUS_EXISTS, $record->status);
         $this->assertSame(InternalPaymentExternal::SOURCE_EXISTING, $record->source);
+        $this->assertSame(InternalPaymentExternal::MATCH_SAME, $record->match_status);
         $this->assertSame(777, $record->accurate_id);
     }
 
@@ -225,6 +242,22 @@ class JournalVoucherServiceTest extends TestCase
                 'row' => ['id' => 777, 'number' => 'JV-TEST-001'],
                 'message' => null,
             ]);
+        $client->shouldReceive('get')->once()
+            ->with('/accurate/api/other-payment/detail.do', ['id' => 777])
+            ->andReturn([
+                'ok' => true,
+                'status' => 200,
+                'body' => ['d' => [[
+                    'id' => 777,
+                    'number' => 'JV-TEST-001',
+                    'transDate' => '02/01/2026',
+                    'bank' => ['no' => '110101'],
+                    'detailAccount' => [
+                        ['account' => ['no' => '600602'], 'amount' => 90000],
+                    ],
+                ]]],
+                'message' => null,
+            ]);
         $client->shouldReceive('post')->never();
         $this->app->instance(AccurateApiClient::class, $client);
 
@@ -234,6 +267,7 @@ class JournalVoucherServiceTest extends TestCase
         $record = InternalPaymentExternal::where('internal_payment_id', $payment->id)->firstOrFail();
         $this->assertSame(InternalPaymentExternal::STATUS_MISMATCH, $record->status);
         $this->assertSame(InternalPaymentExternal::MATCH_DIFFERENT, $record->match_status);
+        $this->assertNotNull($record->compare_note);
     }
 
     public function test_refresh_menandai_sama_dan_beda(): void
@@ -317,12 +351,70 @@ class JournalVoucherServiceTest extends TestCase
         $this->assertNotNull($record->compare_note);
     }
 
+    public function test_tombol_per_periode_memakai_semua_id_eligible_dari_server(): void
+    {
+        // 30 transaksi siap dibuat: melebihi satu halaman DataTables (25 baris),
+        // jadi daftar ID tidak boleh diambil dari DOM.
+        $siap = [];
+        for ($i = 1; $i <= 30; $i++) {
+            $p = $this->payment([
+                ['600602', 100000, 'Biaya Tol'],
+            ], 100000, '110101');
+            $p->update([
+                'jv_number' => 'JV-PERIODE-' . $i,
+                'transaction_id' => 'T-PERIODE-' . $i,
+            ]);
+            $siap[] = $p->id;
+        }
+
+        foreach ([
+            InternalPaymentExternal::STATUS_CREATED,
+            InternalPaymentExternal::STATUS_EXISTS,
+            InternalPaymentExternal::STATUS_MISMATCH,
+        ] as $i => $status) {
+            $p = $this->payment([
+                ['600602', 50000, 'Biaya Tol'],
+            ], 50000, '110101');
+            $p->update([
+                'jv_number' => 'JV-SKIP-' . $i,
+                'transaction_id' => 'T-SKIP-' . $i,
+            ]);
+            InternalPaymentExternal::create([
+                'internal_payment_id' => $p->id,
+                'jv_number' => 'JV-SKIP-' . $i,
+                'accurate_id' => 900 + $i,
+                'status' => $status,
+                'source' => InternalPaymentExternal::SOURCE_EXISTING,
+                'match_status' => InternalPaymentExternal::MATCH_SAME,
+            ]);
+        }
+
+        $user = User::factory()->create(['is_active' => true]);
+        $user->assignRole(Role::create(['name' => 'super_admin', 'guard_name' => 'web']));
+
+        $response = $this->actingAs($user)->get(route('internal-payments.index'));
+
+        $response->assertOk()->assertSee('Create Payment Per Periode');
+
+        $html = $response->getContent();
+
+        $this->assertSame(1, preg_match('/const periodEligibleIds = (\[[^\]]*\]);/', $html, $m));
+        $ids = array_map('intval', json_decode($m[1], true));
+        sort($ids);
+        sort($siap);
+        $this->assertSame($siap, $ids, 'ID eligible harus mencakup semua baris filter, bukan hanya halaman aktif.');
+
+        $this->assertSame(1, preg_match('/const filteredPaymentIds = (\[[^\]]*\]);/', $html, $f));
+        $this->assertCount(33, json_decode($f[1], true));
+    }
+
     public function test_halaman_payment_dan_mapping_bisa_dibuka(): void
     {
         $user = User::factory()->create(['is_active' => true]);
         $user->assignRole(Role::create(['name' => 'super_admin', 'guard_name' => 'web']));
 
         $this->actingAs($user)->get(route('internal-payments.index'))->assertOk()->assertSee('Create Payment Terpilih');
+        $this->actingAs($user)->get(route('internal-payments.index'))->assertOk()->assertSee('Create Payment Per Periode');
         $this->actingAs($user)->get(route('internal-payments.index', ['tab' => 'external']))->assertOk()->assertSee('Refresh Semua Filter');
 
         $mappingService = Mockery::mock(\App\Services\JournalAccountMappingService::class);
