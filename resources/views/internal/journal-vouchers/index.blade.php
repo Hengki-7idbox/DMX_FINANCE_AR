@@ -161,11 +161,11 @@
 
         {{-- Toolbar --}}
         <div class="mb-2 flex flex-wrap items-center gap-2">
-            <x-button size="sm" onclick="pushSelected(false)">Push Terpilih</x-button>
-            <x-button variant="outline" size="sm" onclick="pushSelected(true)">Simulasi Terpilih</x-button>
-            <x-button variant="outline" size="sm" onclick="pushAll()">Push Semua Siap ({{ number_format($eligibleIds->count()) }})</x-button>
-            <x-button variant="outline" size="sm" onclick="refreshSelected()">Refresh Terpilih</x-button>
-            <x-button variant="destructive" size="sm" onclick="revertSelected()">Revert Terpilih</x-button>
+            <x-button size="sm" data-progress-action onclick="pushSelected(false)">Push Terpilih</x-button>
+            <x-button variant="outline" size="sm" data-progress-action onclick="pushSelected(true)">Simulasi Terpilih</x-button>
+            <x-button variant="outline" size="sm" data-progress-action onclick="pushAll()">Push Semua Siap ({{ number_format($eligibleIds->count()) }})</x-button>
+            <x-button variant="outline" size="sm" data-progress-action onclick="refreshSelected()">Refresh Terpilih</x-button>
+            <x-button variant="destructive" size="sm" data-progress-action onclick="revertSelected()">Revert Terpilih</x-button>
             <span class="text-xs text-muted-foreground">Nomor yang sudah ada di Accurate akan dilewati.</span>
         </div>
 
@@ -210,7 +210,7 @@
                                     {{ \Illuminate\Support\Str::limit((string) $voucher->message, 70) }}
                                 </td>
                                 <td class="px-2 py-1.5 text-right">
-                                    <button type="button" class="text-xs font-semibold text-info underline" onclick="showDetail({{ $voucher->id }})">Detail</button>
+                                    <button type="button" class="detail-btn text-xs font-semibold text-info underline disabled:opacity-50" onclick="showDetail({{ $voucher->id }})">Detail</button>
                                 </td>
                             </tr>
                         @empty
@@ -224,6 +224,32 @@
                 </table>
             </div>
         </x-card>
+
+        {{-- Progress Modal --}}
+        <dialog id="process_modal" class="modal" oncancel="event.preventDefault()">
+            <div class="modal-box max-w-lg">
+                <h3 class="font-bold text-lg text-foreground" id="process_title">Memproses…</h3>
+                <p class="mt-1 text-sm text-muted-foreground" id="process_subtitle"></p>
+
+                <div class="mt-4">
+                    <div class="h-3 w-full overflow-hidden rounded-full bg-secondary">
+                        <div id="process_bar" class="h-full bg-primary transition-all" style="width:0%"></div>
+                    </div>
+                    <div class="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+                        <span id="process_count">0 / 0</span>
+                        <span id="process_percent">0%</span>
+                    </div>
+                </div>
+
+                <div id="process_summary" class="mt-3 text-sm text-foreground"></div>
+                <div id="process_error" class="mt-3 hidden rounded border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive"></div>
+
+                <div class="modal-action">
+                    <button id="process_close" type="button" class="btn btn-ghost" disabled onclick="closeProcess()">Tutup</button>
+                    <button id="process_reload" type="button" class="btn btn-primary hidden" onclick="location.reload()">Muat Ulang</button>
+                </div>
+            </div>
+        </dialog>
 
         {{-- Detail Modal --}}
         <dialog id="detail_modal" class="modal">
@@ -303,18 +329,127 @@
                     return data;
                 }
 
+                let busy = false;
+                let processDone = 0;
+                let processTotal = 0;
+                const processModal = document.getElementById('process_modal');
+                const processBar = document.getElementById('process_bar');
+                const processCount = document.getElementById('process_count');
+                const processPercent = document.getElementById('process_percent');
+                const processTitle = document.getElementById('process_title');
+                const processSubtitle = document.getElementById('process_subtitle');
+                const processSummary = document.getElementById('process_summary');
+                const processError = document.getElementById('process_error');
+                const processClose = document.getElementById('process_close');
+                const processReload = document.getElementById('process_reload');
+
+                function setBusy(state) {
+                    busy = state;
+                    document.querySelectorAll('[data-progress-action], .detail-btn').forEach(function (el) {
+                        el.disabled = state;
+                    });
+                }
+
+                function statusLabel(status) {
+                    return ({
+                        exists: 'Sudah ada',
+                        sent: 'Dibuat',
+                        failed: 'Gagal',
+                        skipped: 'Dilewati',
+                        ready: 'Siap',
+                        missing: 'Tidak ditemukan',
+                        reverted: 'Dihapus',
+                    })[status] || status;
+                }
+
                 function summarize(results) {
                     const counts = {};
                     results.forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
-                    return Object.entries(counts).map(([status, count]) => count + ' ' + status).join(', ');
+                    return Object.entries(counts)
+                        .map(([status, count]) => count + ' ' + statusLabel(status))
+                        .join(', ');
+                }
+
+                function summaryHtml(results) {
+                    const counts = {};
+                    results.forEach(row => { counts[row.status] = (counts[row.status] || 0) + 1; });
+                    const rows = Object.entries(counts)
+                        .map(([status, count]) => '<div class="flex justify-between gap-4"><span>' + statusLabel(status) + '</span><span class="font-semibold">' + count + '</span></div>')
+                        .join('');
+                    return rows || '<span class="text-muted-foreground">Tidak ada hasil.</span>';
+                }
+
+                function updateProcess(done, total) {
+                    processDone = done;
+                    processTotal = total;
+                    const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+                    processBar.style.width = percent + '%';
+                    processCount.textContent = done + ' / ' + total;
+                    processPercent.textContent = percent + '%';
+                }
+
+                function openProcess(title, subtitle, total, options) {
+                    options = options || {};
+                    processTitle.textContent = title;
+                    processSubtitle.textContent = subtitle || '';
+                    processSummary.innerHTML = '';
+                    processError.classList.add('hidden');
+                    processError.textContent = '';
+                    processClose.disabled = true;
+                    processReload.classList.add('hidden');
+                    processReload.dataset.enabled = options.reload ? '1' : '0';
+                    updateProcess(0, total);
+                    setBusy(true);
+                    if (!processModal.open) processModal.showModal();
+                }
+
+                function finishProcess(results, total) {
+                    updateProcess(total, total);
+                    processSummary.innerHTML = '<p class="mb-1 text-xs font-semibold text-muted-foreground">Ringkasan</p>' + summaryHtml(results);
+                    processError.classList.add('hidden');
+                    processClose.disabled = false;
+                    if (processReload.dataset.enabled === '1') processReload.classList.remove('hidden');
+                    setBusy(false);
+                }
+
+                function failProcess(message) {
+                    updateProcess(processDone, processTotal);
+                    processError.textContent = message;
+                    processError.classList.remove('hidden');
+                    processClose.disabled = false;
+                    if (processReload.dataset.enabled === '1') processReload.classList.remove('hidden');
+                    setBusy(false);
+                }
+
+                window.closeProcess = function () {
+                    if (busy) return;
+                    processModal.close();
+                };
+
+                async function postJson(url, body) {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': csrf,
+                        },
+                        body: JSON.stringify(body),
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (!response.ok || data.ok === false) {
+                        throw new Error(data.message || 'Permintaan gagal (HTTP ' + response.status + ').');
+                    }
+                    return data;
                 }
 
                 async function postInChunks(url, ids, extra) {
-                    const size = 25;
+                    const size = 5;
                     let results = [];
                     for (let i = 0; i < ids.length; i += size) {
                         const data = await postJson(url, Object.assign({ ids: ids.slice(i, i + size) }, extra || {}));
                         results = results.concat(data.results || []);
+                        updateProcess(results.length, ids.length);
                     }
                     return results;
                 }
@@ -323,55 +458,103 @@
                     const ids = selectedIds();
                     if (!ids.length) { alert('Centang minimal satu JV.'); return; }
                     if (!dryRun && !confirm('Kirim ' + ids.length + ' JV ke Accurate Online?')) return;
+
+                    openProcess(
+                        dryRun ? 'Simulasi Push' : 'Push JV ke Accurate',
+                        dryRun ? 'Tidak ada data yang dikirim ke Accurate.' : 'Nomor yang sudah ada akan dilewati.',
+                        ids.length,
+                        { reload: !dryRun }
+                    );
+
                     try {
                         const results = await postInChunks(urls.push, ids, { dry_run: dryRun ? 1 : 0 });
-                        alert((dryRun ? 'Simulasi selesai: ' : 'Push selesai: ') + summarize(results));
-                        if (!dryRun) location.reload();
-                    } catch (e) { alert(e.message); }
+                        finishProcess(results, ids.length);
+                    } catch (e) {
+                        failProcess(e.message);
+                    }
                 };
 
                 window.pushAll = async function () {
                     if (!allEligible.length) { alert('Tidak ada JV yang siap dikirim pada filter ini.'); return; }
                     if (!confirm('Kirim semua ' + allEligible.length + ' JV siap pada filter ini ke Accurate Online?')) return;
+
+                    openProcess('Push Semua JV', 'Nomor yang sudah ada akan dilewati.', allEligible.length, { reload: true });
+
                     try {
                         const results = await postInChunks(urls.push, allEligible, { dry_run: 0 });
-                        alert('Push selesai: ' + summarize(results));
-                        location.reload();
-                    } catch (e) { alert(e.message); }
+                        finishProcess(results, allEligible.length);
+                    } catch (e) {
+                        failProcess(e.message);
+                    }
                 };
 
                 window.refreshSelected = async function () {
                     const ids = selectedIds();
                     if (!ids.length) { alert('Centang minimal satu JV.'); return; }
+
+                    openProcess('Refresh Status', 'Mengecek nomor JV ke Accurate Online.', ids.length, { reload: true });
+
                     try {
                         const results = await postInChunks(urls.refresh, ids);
-                        alert('Refresh selesai: ' + summarize(results));
-                        location.reload();
-                    } catch (e) { alert(e.message); }
+                        finishProcess(results, ids.length);
+                    } catch (e) {
+                        failProcess(e.message);
+                    }
                 };
 
                 window.revertSelected = async function () {
                     const ids = selectedIds();
                     if (!ids.length) { alert('Centang minimal satu JV.'); return; }
                     if (!confirm('Hapus ' + ids.length + ' JV yang dibuat aplikasi ini dari Accurate Online?')) return;
+
+                    openProcess('Revert JV', 'Menghapus JV yang dibuat aplikasi ini dari Accurate Online.', ids.length, { reload: true });
+
                     try {
                         const results = await postInChunks(urls.revert, ids);
-                        alert('Revert selesai: ' + summarize(results));
-                        location.reload();
-                    } catch (e) { alert(e.message); }
+                        finishProcess(results, ids.length);
+                    } catch (e) {
+                        failProcess(e.message);
+                    }
                 };
 
+                async function fetchJson(url, timeoutMs) {
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), timeoutMs || 15000);
+
+                    try {
+                        const response = await fetch(url, {
+                            headers: { 'Accept': 'application/json' },
+                            signal: controller.signal,
+                        });
+                        const data = await response.json().catch(() => ({}));
+                        if (!response.ok || data.ok === false) {
+                            throw new Error(data.message || 'Gagal memuat detail (HTTP ' + response.status + ').');
+                        }
+                        return data;
+                    } catch (e) {
+                        if (e.name === 'AbortError') {
+                            throw new Error('Server belum merespons dalam 15 detik. Coba lagi.');
+                        }
+                        throw e;
+                    } finally {
+                        clearTimeout(timer);
+                    }
+                }
+
                 window.showDetail = async function (id) {
+                    if (busy) {
+                        alert('Sedang ada proses push/refresh. Tunggu sampai selesai, lalu buka Detail.');
+                        return;
+                    }
+
                     const modal = document.getElementById('detail_modal');
                     const body = document.getElementById('detail_body');
                     const title = document.getElementById('detail_title');
                     body.innerHTML = '<p class="text-muted-foreground">Memuat…</p>';
-                    modal.showModal();
+                    if (!modal.open) modal.showModal();
 
                     try {
-                        const response = await fetch(urls.detail + '/' + id, { headers: { 'Accept': 'application/json' } });
-                        const data = await response.json();
-                        if (!response.ok || data.ok === false) throw new Error(data.message || 'Gagal memuat detail.');
+                        const data = await fetchJson(urls.detail + '/' + id, 15000);
                         const v = data.voucher;
                         title.textContent = v.number + ' — ' + v.status_label;
                         const rows = (v.lines || []).map(line => {
@@ -399,7 +582,8 @@
                             '<th class="py-1 pr-2 text-right">Debit</th><th class="py-1 pr-2 text-right">Kredit</th><th class="py-1 pr-2">Keterangan</th>' +
                             '</tr></thead><tbody>' + rows + '</tbody></table></div>';
                     } catch (e) {
-                        body.innerHTML = '<p class="text-destructive">' + e.message + '</p>';
+                        body.innerHTML = '<p class="text-destructive">' + e.message + '</p>' +
+                            '<button type="button" class="mt-2 rounded-md border border-border px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-accent" onclick="showDetail(' + id + ')">Coba Lagi</button>';
                     }
                 };
             })();

@@ -280,6 +280,24 @@ XML;
         $this->assertSame(555, $voucher->accurate_id);
     }
 
+    public function test_detail_jv_mengembalikan_baris_akun(): void
+    {
+        $voucher = $this->makeVoucher([
+            ['account_internal' => '600602', 'account_external' => '600602', 'amount' => 100000, 'debit' => 100000, 'credit' => 0, 'description' => 'Biaya Tol'],
+            ['account_internal' => '110101', 'account_external' => '110101', 'amount' => -100000, 'debit' => 0, 'credit' => 100000],
+        ]);
+
+        $user = User::factory()->create(['is_active' => true]);
+        $user->assignRole(Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']));
+
+        $this->actingAs($user)
+            ->getJson(route('internal-journal-vouchers.detail', $voucher))
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('voucher.number', 'DKK-TEST-001')
+            ->assertJsonCount(2, 'voucher.lines');
+    }
+
     public function test_halaman_journal_voucher_bisa_dibuka(): void
     {
         $user = User::factory()->create(['is_active' => true]);
