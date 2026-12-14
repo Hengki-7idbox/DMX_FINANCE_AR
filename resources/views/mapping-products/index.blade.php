@@ -133,14 +133,16 @@
                     </div>
                     <div>
                         <label for="form_kode_internal" class="block text-sm font-medium text-muted-foreground mb-1">Item Code Internal</label>
-                        <input type="text" name="kode_item_internal" id="form_kode_internal" maxlength="100" required
+                        <input type="text" name="kode_item_internal" id="form_kode_internal" maxlength="100" required autocomplete="off"
                                class="block w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                        <p id="status_kode_internal" class="mt-1 text-xs text-muted-foreground hidden"></p>
                         <p class="form-error mt-1 text-sm text-destructive hidden"></p>
                     </div>
                     <div>
                         <label for="form_kode_external" class="block text-sm font-medium text-muted-foreground mb-1">Item Code External</label>
-                        <input type="text" name="kode_item_external" id="form_kode_external" maxlength="100" required
+                        <input type="text" name="kode_item_external" id="form_kode_external" maxlength="100" required autocomplete="off"
                                class="block w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                        <p id="status_kode_external" class="mt-1 text-xs text-muted-foreground hidden"></p>
                         <p class="form-error mt-1 text-sm text-destructive hidden"></p>
                     </div>
                     <div>
@@ -151,13 +153,13 @@
                     </div>
                     <div>
                         <label for="form_nama_internal" class="block text-sm font-medium text-muted-foreground mb-1">Nama Barang Internal</label>
-                        <input type="text" name="nama_item_internal" id="form_nama_internal" maxlength="255" required
+                        <input type="text" name="nama_item_internal" id="form_nama_internal" maxlength="255" required autocomplete="off"
                                class="block w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
                         <p class="form-error mt-1 text-sm text-destructive hidden"></p>
                     </div>
                     <div>
                         <label for="form_nama_external" class="block text-sm font-medium text-muted-foreground mb-1">Nama Barang External</label>
-                        <input type="text" name="nama_item_external" id="form_nama_external" maxlength="255" required
+                        <input type="text" name="nama_item_external" id="form_nama_external" maxlength="255" required autocomplete="off"
                                class="block w-full rounded-lg border border-border bg-input px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
                         <p class="form-error mt-1 text-sm text-destructive hidden"></p>
                     </div>
@@ -258,6 +260,7 @@
             document.getElementById('mapping_form_method').innerHTML = '';
             document.getElementById('mapping_form_title').textContent = 'Tambah Data';
             clearFormErrors();
+            productResetLookups();
             document.getElementById('mapping_form_modal').showModal();
         }
 
@@ -320,6 +323,7 @@
             document.getElementById('form_nama_internal').value = row.nama_internal || '';
             document.getElementById('form_nama_external').value = row.nama_external || '';
 
+            productResetLookups();
             document.getElementById('mapping_form_modal').showModal();
         }
 
@@ -481,7 +485,146 @@
             });
         }
 
+        // ==== Isi otomatis nama item dari kode ====
+        var PRODUCT_LOOKUP = {
+            url: @json(route('mapping-products.lookup')),
+            timer: { internal: null, external: null },
+            lastCode: { internal: null, external: null },
+            lastName: { internal: '', external: '' }
+        };
+
+        function productLookupElements(side) {
+            var internal = side === 'internal';
+            return {
+                code: document.getElementById(internal ? 'form_kode_internal' : 'form_kode_external'),
+                name: document.getElementById(internal ? 'form_nama_internal' : 'form_nama_external'),
+                status: document.getElementById(internal ? 'status_kode_internal' : 'status_kode_external')
+            };
+        }
+
+        function productLookupStatus(side, state, text) {
+            var el = productLookupElements(side).status;
+            if (!el) return;
+
+            el.classList.remove('text-success', 'text-destructive', 'text-tertiary');
+
+            if (!text) {
+                el.textContent = '';
+                el.classList.add('hidden');
+                return;
+            }
+
+            el.textContent = text;
+            el.classList.remove('hidden');
+            el.classList.add(state === 'ok' ? 'text-success' : (state === 'error' ? 'text-destructive' : 'text-tertiary'));
+        }
+
+        function productLookupCode(side) {
+            var els = productLookupElements(side);
+            if (!els.code || !els.name) return;
+
+            var code = (els.code.value || '').trim();
+
+            if (code === '') {
+                if (PRODUCT_LOOKUP.lastName[side] !== '' && (els.name.value || '') === PRODUCT_LOOKUP.lastName[side]) {
+                    els.name.value = '';
+                }
+                PRODUCT_LOOKUP.lastCode[side] = '';
+                PRODUCT_LOOKUP.lastName[side] = '';
+                productLookupStatus(side, 'muted', '');
+                return;
+            }
+
+            if (code === PRODUCT_LOOKUP.lastCode[side]) return;
+
+            productLookupStatus(side, 'muted', 'Mencari nama item...');
+
+            (async function () {
+                try {
+                    var url = PRODUCT_LOOKUP.url
+                        + '?side=' + encodeURIComponent(side)
+                        + '&code=' + encodeURIComponent(code);
+                    var response = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                    var data = {};
+                    try { data = await response.json(); } catch (e) { /* ignore */ }
+
+                    if (!response.ok) {
+                        throw new Error(data.message || ('HTTP ' + response.status));
+                    }
+
+                    // Kode berubah lagi saat menunggu respons: abaikan hasil lama.
+                    if ((els.code.value || '').trim() !== code) return;
+
+                    PRODUCT_LOOKUP.lastCode[side] = code;
+
+                    // Jangan menimpa nama yang sudah diketik manual.
+                    var currentName = els.name.value || '';
+                    var canFill = currentName === '' || currentName === PRODUCT_LOOKUP.lastName[side];
+
+                    if (data.found && (data.name || '') !== '') {
+                        if (canFill) {
+                            els.name.value = data.name;
+                            PRODUCT_LOOKUP.lastName[side] = data.name;
+                        }
+                        productLookupStatus(side, 'ok', '✓ ' + data.name);
+                    } else {
+                        if (canFill) {
+                            els.name.value = '';
+                            PRODUCT_LOOKUP.lastName[side] = '';
+                        }
+                        productLookupStatus(side, 'error', 'Kode tidak ditemukan.');
+                    }
+                } catch (error) {
+                    PRODUCT_LOOKUP.lastCode[side] = null;
+                    productLookupStatus(side, 'error', 'Gagal memeriksa kode. Coba lagi.');
+                }
+            })();
+        }
+
+        function productScheduleLookup(side) {
+            var els = productLookupElements(side);
+            if (!els.code) return;
+
+            var code = (els.code.value || '').trim();
+
+            if (PRODUCT_LOOKUP.lastCode[side] !== null && code !== PRODUCT_LOOKUP.lastCode[side]) {
+                if ((els.name.value || '') === PRODUCT_LOOKUP.lastName[side]) {
+                    els.name.value = '';
+                }
+                PRODUCT_LOOKUP.lastCode[side] = null;
+                PRODUCT_LOOKUP.lastName[side] = '';
+                productLookupStatus(side, 'muted', '');
+            }
+
+            clearTimeout(PRODUCT_LOOKUP.timer[side]);
+            PRODUCT_LOOKUP.timer[side] = setTimeout(function () { productLookupCode(side); }, 350);
+        }
+
+        function productResetLookups() {
+            ['internal', 'external'].forEach(function (side) {
+                clearTimeout(PRODUCT_LOOKUP.timer[side]);
+                PRODUCT_LOOKUP.lastCode[side] = null;
+                PRODUCT_LOOKUP.lastName[side] = '';
+                productLookupStatus(side, 'muted', '');
+            });
+        }
+
+        function productBindAutofill() {
+            ['internal', 'external'].forEach(function (side) {
+                var els = productLookupElements(side);
+                if (!els.code) return;
+
+                els.code.addEventListener('input', function () { productScheduleLookup(side); });
+                els.code.addEventListener('change', function () { productScheduleLookup(side); });
+                els.code.addEventListener('blur', function () {
+                    clearTimeout(PRODUCT_LOOKUP.timer[side]);
+                    productLookupCode(side);
+                });
+            });
+        }
+
         document.addEventListener('DOMContentLoaded', function() {
+            productBindAutofill();
             document.addEventListener('dblclick', function(e) {
                 var td = e.target.closest('td.editable-cell');
                 if (!td) return;

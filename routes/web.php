@@ -132,6 +132,7 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::put('mapping-journal-accounts/{mappingJournalAccount}', [MappingJournalAccountController::class, 'update'])->name('mapping-journal-accounts.update');
     Route::delete('mapping-journal-accounts/{mappingJournalAccount}', [MappingJournalAccountController::class, 'destroy'])->name('mapping-journal-accounts.destroy');
     Route::get('mapping-products', [MappingProductController::class, 'index'])->name('mapping-products.index');
+    Route::get('mapping-products/lookup', [MappingProductController::class, 'lookup'])->name('mapping-products.lookup');
     Route::post('mapping-products', [MappingProductController::class, 'store'])->name('mapping-products.store');
     Route::post('mapping-products/import', [MappingProductController::class, 'import'])->name('mapping-products.import');
     Route::delete('mapping-products/clear', [MappingProductController::class, 'clear'])->name('mapping-products.clear');
