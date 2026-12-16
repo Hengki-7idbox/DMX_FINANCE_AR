@@ -53,6 +53,7 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     
     // Master Data
     Route::post('customers/import', [CustomerController::class, 'import'])->name('customers.import');
+    Route::post('customers/sync-external', [CustomerController::class, 'syncExternal'])->name('customers.sync-external');
     Route::post('customers/import-xml/init', [CustomerXmlImportController::class, 'init'])->name('customers.import-xml.init');
     Route::post('customers/import-xml/chunk', [CustomerXmlImportController::class, 'chunk'])->name('customers.import-xml.chunk');
     Route::post('customers/import-xml/finish', [CustomerXmlImportController::class, 'finish'])->name('customers.import-xml.finish');

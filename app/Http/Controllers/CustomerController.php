@@ -7,9 +7,13 @@ use App\Imports\CustomersImport;
 use App\Models\Customer;
 use App\Models\CustomerGroup;
 use App\Models\PaymentTerm;
+use App\Services\AccurateCustomerSync;
 use App\Services\CustomerTaxNumberSync;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Maatwebsite\Excel\Facades\Excel;
 use Maatwebsite\Excel\Validators\ValidationException;
@@ -44,6 +48,99 @@ class CustomerController extends Controller
         $groups = CustomerGroup::where('status', 'ACTIVE')->get();
 
         return view('customers.index', compact('customers', 'groups', 'tab'));
+    }
+
+    /**
+     * Sinkron customer tab External dari Accurate Online.
+     *
+     * mode=fast   : tarik endpoint list lalu simpan sekaligus.
+     * mode=init   : tarik list, simpan sementara di cache, beri token.
+     * mode=chunk  : ambil detail + simpan sebagian (alamat & termin).
+     * mode=finish : bersihkan cache token.
+     */
+    public function syncExternal(Request $request, AccurateCustomerSync $sync): JsonResponse
+    {
+        $data = $request->validate([
+            'mode' => ['required', Rule::in(['fast', 'init', 'chunk', 'finish'])],
+            'token' => ['nullable', 'string', 'max:64', 'required_if:mode,chunk,finish'],
+            'offset' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        @set_time_limit(600);
+
+        try {
+            if (! $sync->configured()) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'API Token dan Signature Secret Accurate belum diisi di Settings.',
+                ], 422);
+            }
+
+            if ($data['mode'] === 'fast') {
+                $rows = $sync->listAll();
+                $stats = $sync->applyChunk($rows, false);
+
+                return response()->json([
+                    'ok' => true,
+                    'total' => count($rows),
+                    'stats' => $stats,
+                ]);
+            }
+
+            if ($data['mode'] === 'init') {
+                $rows = $sync->listAll();
+                $token = Str::random(32);
+
+                Cache::put($this->syncCacheKey($token), $rows, 1800);
+
+                return response()->json([
+                    'ok' => true,
+                    'token' => $token,
+                    'total' => count($rows),
+                ]);
+            }
+
+            $rows = Cache::get($this->syncCacheKey((string) $data['token']));
+            if (! is_array($rows)) {
+                return response()->json([
+                    'ok' => false,
+                    'message' => 'Sesi sinkron kedaluwarsa. Mulai ulang proses.',
+                ], 422);
+            }
+
+            if ($data['mode'] === 'finish') {
+                Cache::forget($this->syncCacheKey((string) $data['token']));
+
+                return response()->json(['ok' => true]);
+            }
+
+            $offset = (int) ($data['offset'] ?? 0);
+            $chunk = array_slice($rows, $offset, AccurateCustomerSync::DETAIL_CHUNK);
+
+            if ($chunk === []) {
+                return response()->json(['ok' => true, 'offset' => $offset, 'processed' => 0, 'done' => true]);
+            }
+
+            $stats = $sync->applyChunk($chunk, true);
+
+            return response()->json([
+                'ok' => true,
+                'offset' => $offset,
+                'processed' => count($chunk),
+                'stats' => $stats,
+                'done' => ($offset + count($chunk)) >= count($rows),
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    private function syncCacheKey(string $token): string
+    {
+        return 'accurate.customer.sync.' . $token;
     }
 
     public function create(Request $request)

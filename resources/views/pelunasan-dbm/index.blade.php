@@ -291,7 +291,7 @@
                 <div>
                     <label class="mb-1 block text-xs font-medium text-muted-foreground">Upload</label>
                     <select name="upload" class="h-9 min-w-[16rem] rounded-md border border-border bg-background px-2 text-sm">
-                        @foreach($uploads as $up)
+                        @foreach($uploadOptions as $up)
                             <option value="{{ $up->id }}" @selected($selectedUpload && $selectedUpload->id === $up->id)>
                                 {{ $up->file_name }} — {{ $up->created_at?->format('d/m/Y H:i') }}
                             </option>

@@ -23,6 +23,11 @@ class PelunasanDbmController extends Controller
             ->paginate(10)
             ->withQueryString();
 
+        // Dropdown filter membutuhkan seluruh upload, bukan hanya halaman aktif.
+        $uploadOptions = DbmUpload::query()
+            ->orderByDesc('id')
+            ->get(['id', 'file_name', 'created_at']);
+
         $selectedUpload = null;
         $uploadId = (int) $request->query('upload');
         if ($uploadId > 0) {
@@ -173,6 +178,7 @@ class PelunasanDbmController extends Controller
         return view('pelunasan-dbm.index', [
             'tab' => $tab,
             'uploads' => $uploads,
+            'uploadOptions' => $uploadOptions,
             'selectedUpload' => $selectedUpload,
             'receipts' => $receipts,
             'summary' => $summary,

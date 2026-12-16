@@ -19,6 +19,14 @@
                 </svg>
                 Import XML
             </x-button>
+            @if($tab === 'external')
+                <x-button variant="outline" onclick="openCustomerSyncModal()">
+                    <svg class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    Update Accurate Online
+                </x-button>
+            @endif
             <x-button variant="outline" onclick="document.getElementById('import_tax_modal').showModal()">
                 <svg class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -360,8 +368,239 @@
         </form>
     </dialog>
 
+    {{-- Sync Accurate Online Modal --}}
+    @if($tab === 'external')
+    <dialog id="sync_accurate_modal" class="modal">
+        <div class="modal-box max-w-lg">
+            <h3 class="font-bold text-lg text-foreground">Update Customer dari Accurate Online</h3>
+            <p class="mt-1 text-sm text-muted-foreground">
+                Data diambil langsung dari Accurate Online (database DMX EXT).
+                Customer yang sudah ada akan diperbarui, customer baru akan ditambahkan.
+                Data yang tidak ada di Accurate <strong>tidak dihapus</strong>.
+            </p>
+
+            <div class="mt-4 space-y-2 text-sm text-foreground">
+                <label class="flex items-start gap-2 cursor-pointer">
+                    <input type="radio" name="sync_mode" value="fast" class="mt-1 h-4 w-4" checked />
+                    <span>
+                        <strong>Cepat</strong> — nama, kontak, NPWP/NITKU, status.
+                        Alamat dan termin yang sudah ada tidak diubah. Selesai dalam hitungan detik.
+                    </span>
+                </label>
+                <label class="flex items-start gap-2 cursor-pointer">
+                    <input type="radio" name="sync_mode" value="full" class="mt-1 h-4 w-4" />
+                    <span>
+                        <strong>Lengkap</strong> — termasuk alamat dan termin.
+                        Diproses bertahap (20 customer per permintaan), bisa beberapa menit.
+                    </span>
+                </label>
+            </div>
+
+            <div id="sync_progress_wrap" class="mt-4 hidden">
+                <div class="h-3 w-full overflow-hidden rounded-full bg-secondary">
+                    <div id="sync_bar" class="h-full bg-primary transition-all" style="width:0%"></div>
+                </div>
+                <div class="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+                    <span id="sync_status">Menyiapkan…</span>
+                    <span id="sync_percent">0%</span>
+                </div>
+                <div id="sync_summary" class="mt-2 text-sm text-foreground"></div>
+                <div id="sync_error" class="mt-2 hidden rounded border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive"></div>
+                <div id="sync_log" class="mt-2 max-h-32 overflow-auto text-xs text-muted-foreground"></div>
+            </div>
+
+            <div class="modal-action">
+                <button id="sync_start" type="button" class="btn btn-primary" onclick="startCustomerSync()">Mulai Sync</button>
+                <button id="sync_stop" type="button" class="btn btn-error hidden" onclick="stopCustomerSync()">Stop</button>
+                <button id="sync_close" type="button" class="btn btn-ghost" onclick="closeCustomerSync()">Tutup</button>
+                <button id="sync_reload" type="button" class="btn btn-primary hidden" onclick="location.reload()">Muat Ulang</button>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop">
+            <button>close</button>
+        </form>
+    </dialog>
+    @endif
+
     @push('scripts')
     <script>
+        const CUSTOMER_SYNC_URL = @json(route('customers.sync-external'));
+        let customerSyncRunning = false;
+        let customerSyncStop = false;
+
+        function openCustomerSyncModal() {
+            if (customerSyncRunning) return;
+
+            document.querySelectorAll('input[name="sync_mode"]').forEach(function (el, i) {
+                el.checked = i === 0;
+            });
+            document.getElementById('sync_progress_wrap').classList.add('hidden');
+            document.getElementById('sync_summary').textContent = '';
+            document.getElementById('sync_log').innerHTML = '';
+            document.getElementById('sync_bar').style.width = '0%';
+            document.getElementById('sync_percent').textContent = '0%';
+            document.getElementById('sync_status').textContent = '';
+            document.getElementById('sync_start').classList.remove('hidden');
+            document.getElementById('sync_stop').classList.add('hidden');
+            document.getElementById('sync_stop').disabled = false;
+            document.getElementById('sync_reload').classList.add('hidden');
+            document.getElementById('sync_close').disabled = false;
+
+            const err = document.getElementById('sync_error');
+            err.classList.add('hidden');
+            err.textContent = '';
+
+            document.getElementById('sync_accurate_modal').showModal();
+        }
+
+        function closeCustomerSync() {
+            if (customerSyncRunning) return;
+            document.getElementById('sync_accurate_modal').close();
+        }
+
+        function stopCustomerSync() {
+            customerSyncStop = true;
+            document.getElementById('sync_status').textContent = 'Menghentikan setelah permintaan berjalan selesai…';
+            document.getElementById('sync_stop').disabled = true;
+        }
+
+        async function postCustomerSync(payload) {
+            const response = await fetch(CUSTOMER_SYNC_URL, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                },
+                body: JSON.stringify(payload)
+            });
+            const data = await response.json().catch(function () { return {}; });
+
+            if (!response.ok || data.ok === false) {
+                throw new Error(data.message || ('HTTP ' + response.status));
+            }
+
+            return data;
+        }
+
+        function syncEmptyStats() {
+            return { processed: 0, created: 0, updated: 0, unchanged: 0, skipped: 0, warnings: [] };
+        }
+
+        function syncAddStats(target, stats) {
+            if (!stats) return;
+
+            ['processed', 'created', 'updated', 'unchanged', 'skipped'].forEach(function (key) {
+                target[key] += Number(stats[key] || 0);
+            });
+            (stats.warnings || []).forEach(function (warning) {
+                if (target.warnings.length < 20) target.warnings.push(warning);
+            });
+        }
+
+        function syncSetProgress(done, total, status) {
+            const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+            document.getElementById('sync_bar').style.width = percent + '%';
+            document.getElementById('sync_percent').textContent = percent + '%';
+            document.getElementById('sync_status').textContent = status || (done + ' / ' + total);
+        }
+
+        function syncFinish(stats, total) {
+            document.getElementById('sync_summary').textContent =
+                'Selesai. ' + total + ' customer diproses: ' + stats.created + ' dibuat, '
+                + stats.updated + ' diupdate, ' + stats.unchanged + ' tidak berubah, '
+                + stats.skipped + ' dilewati.';
+
+            const log = document.getElementById('sync_log');
+            log.innerHTML = '';
+            (stats.warnings || []).forEach(function (warning) {
+                const div = document.createElement('div');
+                div.textContent = '• ' + warning;
+                log.appendChild(div);
+            });
+
+            document.getElementById('sync_start').classList.add('hidden');
+            document.getElementById('sync_stop').classList.add('hidden');
+            document.getElementById('sync_reload').classList.remove('hidden');
+        }
+
+        async function startCustomerSync() {
+            if (customerSyncRunning) return;
+
+            const modeEl = document.querySelector('input[name="sync_mode"]:checked');
+            const mode = modeEl ? modeEl.value : 'fast';
+            const label = mode === 'full' ? 'Lengkap' : 'Cepat';
+
+            if (!confirm('Update customer dari Accurate Online (mode ' + label + ')? '
+                + 'Data customer yang sudah ada akan diperbarui dan customer baru ditambahkan. '
+                + 'Data yang tidak ada di Accurate tidak dihapus.')) {
+                return;
+            }
+
+            customerSyncRunning = true;
+            customerSyncStop = false;
+
+            document.getElementById('sync_progress_wrap').classList.remove('hidden');
+            document.getElementById('sync_start').classList.add('hidden');
+            document.getElementById('sync_stop').classList.remove('hidden');
+            document.getElementById('sync_stop').disabled = false;
+            document.getElementById('sync_close').disabled = true;
+            document.getElementById('sync_summary').textContent = '';
+            document.getElementById('sync_log').innerHTML = '';
+
+            const err = document.getElementById('sync_error');
+            err.classList.add('hidden');
+            err.textContent = '';
+
+            const totals = syncEmptyStats();
+            let token = null;
+
+            try {
+                if (mode === 'fast') {
+                    syncSetProgress(0, 1, 'Menarik data dari Accurate Online…');
+                    const res = await postCustomerSync({ mode: 'fast' });
+                    syncAddStats(totals, res.stats);
+                    syncSetProgress(1, 1, 'Selesai');
+                    syncFinish(totals, Number(res.total || 0));
+                } else {
+                    syncSetProgress(0, 1, 'Menarik daftar customer…');
+                    const init = await postCustomerSync({ mode: 'init' });
+                    token = init.token;
+
+                    const total = Number(init.total || 0);
+                    let offset = 0;
+
+                    while (offset < total && !customerSyncStop) {
+                        const res = await postCustomerSync({ mode: 'chunk', token: token, offset: offset });
+                        syncAddStats(totals, res.stats);
+                        offset = Number(res.offset || 0) + Number(res.processed || 0);
+                        syncSetProgress(offset, total, offset + ' / ' + total + ' customer');
+                        if (res.done) break;
+                    }
+
+                    syncSetProgress(offset, total, 'Menyimpan hasil…');
+                    syncFinish(totals, offset);
+                }
+            } catch (error) {
+                err.textContent = error.message || 'Sync gagal.';
+                err.classList.remove('hidden');
+                document.getElementById('sync_status').textContent = 'Gagal';
+                document.getElementById('sync_stop').classList.add('hidden');
+            } finally {
+                if (token) {
+                    try {
+                        await postCustomerSync({ mode: 'finish', token: token });
+                    } catch (e) {
+                        /* abaikan */
+                    }
+                }
+
+                customerSyncRunning = false;
+                document.getElementById('sync_stop').classList.add('hidden');
+                document.getElementById('sync_close').disabled = false;
+            }
+        }
+
         document.addEventListener('DOMContentLoaded', function() {
             $('#customers-table').DataTable({
                 pageLength: 25,
