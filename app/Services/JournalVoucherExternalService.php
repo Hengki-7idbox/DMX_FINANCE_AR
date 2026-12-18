@@ -48,16 +48,7 @@ class JournalVoucherExternalService
             ->map(fn ($code) => trim((string) $code))
             ->all();
 
-        $resolve = function (string $code) use ($accountMap, $external): ?string {
-            $mapped = $accountMap[$code] ?? null;
-            if ($mapped !== null && $mapped !== '') {
-                return $mapped;
-            }
-
-            // Tanpa daftar akun Accurate, jangan menebak: akun yang tidak
-            // dimapping ditahan supaya tidak ditolak Accurate saat push.
-            return isset($external[$code]) ? $code : null;
-        };
+        $branchCode = $parsed['branch_code'] ?? null;
 
         $unmapped = [];
         $created = 0;
@@ -68,7 +59,9 @@ class JournalVoucherExternalService
             $parsed,
             $fileName,
             $userId,
-            $resolve,
+            $accountMap,
+            $external,
+            $branchCode,
             &$warnings,
             &$unmapped,
             &$created,
@@ -103,7 +96,13 @@ class JournalVoucherExternalService
                 $lines = [];
                 $missing = [];
                 foreach ($row['lines'] as $line) {
-                    $externalCode = $resolve($line['account_internal']);
+                    $externalCode = $this->resolveExternalAccount(
+                        (string) $line['account_internal'],
+                        $line['currency'] ?? null,
+                        $branchCode,
+                        $accountMap,
+                        $external
+                    );
                     if ($externalCode === null) {
                         $missing[$line['account_internal']] = true;
                     }
@@ -212,6 +211,42 @@ class JournalVoucherExternalService
             $issues[] = 'Akun belum dimapping: ' . $missingAccounts->implode(', ') . '.';
         }
 
+        $external = [];
+        if ($voucher->lines->contains(fn (JournalVoucherLine $line) => $this->normalizeCurrency($line->currency) !== null)) {
+            try {
+                $external = $this->mapping->externalAccounts();
+            } catch (Throwable) {
+                // Validasi mata uang dilewati bila daftar akun Accurate tidak bisa dibaca.
+            }
+        }
+
+        $currencyIssues = [];
+        foreach ($voucher->lines as $line) {
+            $lineCurrency = $this->normalizeCurrency($line->currency);
+            if ($lineCurrency === null) {
+                continue;
+            }
+
+            if ($lineCurrency !== 'IDR' && (float) $line->rate <= 1) {
+                $currencyIssues[] = 'Kurs baris akun ' . $line->account_internal
+                    . ' (' . $line->currency . ') belum valid.';
+            }
+
+            $account = trim((string) $line->account_external);
+            if ($account === '' || ! isset($external[$account])) {
+                continue;
+            }
+
+            $accountCurrency = $this->normalizeCurrency($external[$account]['currency'] ?? null);
+            if ($accountCurrency !== null && $accountCurrency !== $lineCurrency) {
+                $currencyIssues[] = 'Mata uang akun external ' . $account . ' (' . $accountCurrency
+                    . ') tidak cocok dengan mata uang baris JV ' . $line->currency . '.';
+            }
+        }
+        foreach (array_unique($currencyIssues) as $issue) {
+            $issues[] = $issue;
+        }
+
         $balance = round((float) $voucher->lines->sum(fn (JournalVoucherLine $line) => (float) $line->amount), 2);
         if (abs($balance) > 0.005) {
             $issues[] = 'Debit dan kredit tidak seimbang (selisih ' . number_format($balance, 2, ',', '.') . ').';
@@ -234,11 +269,24 @@ class JournalVoucherExternalService
                 throw new RuntimeException('Akun ' . $line->account_internal . ' belum dimapping.');
             }
 
+            $amount = abs((float) $line->amount);
             $item = [
                 'accountNo' => $account,
                 'amountType' => $line->isDebit() ? 'DEBIT' : 'CREDIT',
-                'amount' => abs((float) $line->amount),
+                'amount' => $amount,
             ];
+
+            $lineCurrency = $this->normalizeCurrency($line->currency);
+            if ($lineCurrency !== null && ($lineCurrency !== 'IDR' || (float) $line->rate != 1)) {
+                $rate = (float) $line->rate;
+                $primeAmount = abs((float) $line->prime_amount);
+                if ($primeAmount <= 0 && $rate > 0) {
+                    $primeAmount = round($amount / $rate, 2);
+                }
+
+                $item['rate'] = $rate;
+                $item['primeAmount'] = $primeAmount;
+            }
 
             if (trim((string) $line->description) !== '') {
                 $item['memo'] = (string) $line->description;
@@ -257,9 +305,99 @@ class JournalVoucherExternalService
         return [
             'number' => (string) $voucher->number,
             'transDate' => $voucher->trans_date?->format('d/m/Y'),
-            'description' => (string) ($voucher->description ?? ''),
+            'description' => $this->descriptionWithRateInfo($voucher),
             'detailJournalVoucher' => $details,
         ];
+    }
+
+    /**
+     * @param  array<string,string>  $accountMap
+     * @param  array<string,array<string,mixed>>  $external
+     */
+    private function resolveExternalAccount(
+        string $internalCode,
+        ?string $currency,
+        ?string $branchCode,
+        array $accountMap,
+        array $external
+    ): ?string {
+        $normalizedCurrency = $this->normalizeCurrency($currency);
+        if ($branchCode !== null && $branchCode !== '' && $normalizedCurrency !== null) {
+            $override = config(
+                'journal_vouchers.account_overrides.' . $branchCode . '.' . $internalCode . '.' . $normalizedCurrency
+            );
+            if (is_string($override) && trim($override) !== '') {
+                return trim($override);
+            }
+        }
+
+        $mapped = $accountMap[$internalCode] ?? null;
+        if ($mapped !== null && $mapped !== '') {
+            return $mapped;
+        }
+
+        // Tanpa daftar akun Accurate, jangan menebak: akun yang tidak
+        // dimapping ditahan supaya tidak ditolak Accurate saat push.
+        return isset($external[$internalCode]) ? $internalCode : null;
+    }
+
+    private function normalizeCurrency(?string $currency): ?string
+    {
+        $code = strtoupper(trim((string) $currency));
+        if ($code === '') {
+            return null;
+        }
+
+        return match ($code) {
+            'RMB', 'YUAN' => 'CNY',
+            'BATH', 'BAHT' => 'THB',
+            default => $code,
+        };
+    }
+
+    private function descriptionWithRateInfo(JournalVoucher $voucher): string
+    {
+        $description = trim((string) ($voucher->description ?? ''));
+        $date = $voucher->trans_date?->format('Ymd');
+        $extras = [];
+
+        foreach ($voucher->lines as $line) {
+            $currency = strtoupper(trim((string) $line->currency));
+            $rate = (float) $line->rate;
+            if ($currency === '' || $currency === 'IDR' || $rate <= 0) {
+                continue;
+            }
+
+            $key = $currency . '|' . $rate;
+            if (isset($extras[$key])) {
+                continue;
+            }
+
+            $label = $currency . ' : ' . $this->formatRate($rate);
+            if ($date !== null && $date !== '') {
+                $label .= ' - ' . $date;
+            }
+            $extras[$key] = $label;
+        }
+
+        if ($extras === []) {
+            return $description;
+        }
+
+        $suffix = implode(' | ', $extras);
+
+        return $description === '' ? $suffix : $description . ' | ' . $suffix;
+    }
+
+    private function formatRate(float $rate): string
+    {
+        if (abs($rate - round($rate)) < 0.000001) {
+            return number_format($rate, 0, ',', '.');
+        }
+
+        $formatted = number_format($rate, 2, ',', '.');
+
+        return rtrim(rtrim($formatted, '0'), ',');
     }
 
     /**

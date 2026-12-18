@@ -20,7 +20,7 @@ use RuntimeException;
  */
 class JournalAccountMappingService
 {
-    private const CACHE_KEY = 'accurate.glaccounts.v1';
+    private const CACHE_KEY = 'accurate.glaccounts.v2';
     private const CACHE_TTL = 3600;
 
     public function __construct(private AccurateApiClient $client)
@@ -28,7 +28,7 @@ class JournalAccountMappingService
     }
 
     /**
-     * @return array<string,array{no:string,name:string,account_type:?string}>
+     * @return array<string,array{no:string,name:string,account_type:?string,currency:?string}>
      */
     public function externalAccounts(bool $fresh = false): array
     {
@@ -49,7 +49,7 @@ class JournalAccountMappingService
                 $result = $this->client->get('/accurate/api/glaccount/list.do', [
                     'sp.pageSize' => 100,
                     'sp.page' => $page,
-                    'fields' => 'id,no,name,accountType',
+                    'fields' => 'id,no,name,accountType,currency',
                 ]);
 
                 if (! ($result['ok'] ?? false)) {
@@ -63,10 +63,18 @@ class JournalAccountMappingService
                     if ($no === '') {
                         continue;
                     }
+
+                    $currency = $row['currency'] ?? null;
+                    if (is_array($currency)) {
+                        $currency = $currency['code'] ?? null;
+                    }
+                    $currency = trim((string) $currency);
+
                     $all[$no] = [
                         'no' => $no,
                         'name' => (string) ($row['name'] ?? ''),
                         'account_type' => $row['accountType'] ?? null,
+                        'currency' => $currency !== '' ? strtoupper($currency) : null,
                     ];
                 }
 

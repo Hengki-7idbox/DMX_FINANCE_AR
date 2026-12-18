@@ -103,11 +103,16 @@ XML;
         return $voucher->fresh('lines');
     }
 
-    private function fakeExternalAccounts(array $codes): void
+    private function fakeExternalAccounts(array $codes, array $currencies = []): void
     {
         $accounts = [];
         foreach ($codes as $code) {
-            $accounts[$code] = ['no' => $code, 'name' => 'Akun ' . $code, 'account_type' => 'EXPENSE'];
+            $accounts[$code] = [
+                'no' => $code,
+                'name' => 'Akun ' . $code,
+                'account_type' => 'EXPENSE',
+                'currency' => $currencies[$code] ?? 'IDR',
+            ];
         }
 
         $mock = Mockery::mock(JournalAccountMappingService::class);
@@ -203,6 +208,160 @@ XML;
         $this->assertSame('V.LOGISTIK-045', $payload['detailJournalVoucher'][0]['vendorNo']);
         $this->assertSame('VENDOR', $payload['detailJournalVoucher'][0]['subsidiaryType']);
         $this->assertSame('DEBIT', $payload['detailJournalVoucher'][1]['amountType']);
+    }
+
+    public function test_payload_menyertakan_kurs_dan_keterangan_kurs(): void
+    {
+        $voucher = $this->makeVoucher([
+            [
+                'key_id' => 0,
+                'account_internal' => '110103',
+                'account_external' => '110103',
+                'amount' => 1800000000,
+                'debit' => 1800000000,
+                'credit' => 0,
+                'rate' => 18000,
+                'prime_amount' => 100000,
+                'currency' => 'USD',
+            ],
+            [
+                'key_id' => 1,
+                'account_internal' => '110201',
+                'account_external' => '110201',
+                'amount' => -1800000000,
+                'debit' => 0,
+                'credit' => 1800000000,
+                'rate' => 1,
+                'prime_amount' => -1800000000,
+                'currency' => 'IDR',
+            ],
+        ], [
+            'trans_date' => '2026-12-18',
+            'description' => 'Pembelian valuta asing USD',
+        ]);
+
+        $payload = app(JournalVoucherExternalService::class)->payload($voucher);
+
+        $this->assertSame(18000.0, (float) $payload['detailJournalVoucher'][0]['rate']);
+        $this->assertEqualsWithDelta(100000.0, (float) $payload['detailJournalVoucher'][0]['primeAmount'], 0.01);
+        $this->assertArrayNotHasKey('rate', $payload['detailJournalVoucher'][1]);
+        $this->assertSame(
+            'Pembelian valuta asing USD | USD : 18.000 - 20261218',
+            $payload['description']
+        );
+    }
+
+    public function test_validate_menolak_mata_uang_akun_external_tidak_cocok(): void
+    {
+        $voucher = $this->makeVoucher([
+            [
+                'key_id' => 0,
+                'account_internal' => '110103',
+                'account_external' => '110103',
+                'amount' => 1800000000,
+                'debit' => 1800000000,
+                'credit' => 0,
+                'rate' => 18000,
+                'prime_amount' => 100000,
+                'currency' => 'USD',
+            ],
+            [
+                'key_id' => 1,
+                'account_internal' => '110201',
+                'account_external' => '110201',
+                'amount' => -1800000000,
+                'debit' => 0,
+                'credit' => 1800000000,
+                'rate' => 1,
+                'prime_amount' => -1800000000,
+                'currency' => 'IDR',
+            ],
+        ]);
+
+        $this->fakeExternalAccounts(['110103', '110201'], ['110103' => 'CNY', '110201' => 'IDR']);
+
+        $result = app(JournalVoucherExternalService::class)->validate($voucher);
+
+        $this->assertFalse($result['ok']);
+        $this->assertTrue(collect($result['issues'])->contains(
+            fn ($issue) => str_contains($issue, 'Mata uang akun external 110103 (CNY) tidak cocok')
+        ));
+    }
+
+    public function test_validate_menerima_alias_mata_uang_rmb_ke_cny(): void
+    {
+        $voucher = $this->makeVoucher([
+            [
+                'key_id' => 0,
+                'account_internal' => '110103',
+                'account_external' => '110103',
+                'amount' => 255300000,
+                'debit' => 255300000,
+                'credit' => 0,
+                'rate' => 2553,
+                'prime_amount' => 100000,
+                'currency' => 'RMB',
+            ],
+            [
+                'key_id' => 1,
+                'account_internal' => '110201',
+                'account_external' => '110201',
+                'amount' => -255300000,
+                'debit' => 0,
+                'credit' => 255300000,
+                'rate' => 1,
+                'prime_amount' => -255300000,
+                'currency' => 'IDR',
+            ],
+        ]);
+
+        $this->fakeExternalAccounts(['110103', '110201'], ['110103' => 'CNY', '110201' => 'IDR']);
+
+        $result = app(JournalVoucherExternalService::class)->validate($voucher);
+
+        $this->assertTrue($result['ok'], implode(' ', $result['issues']));
+    }
+
+    public function test_store_memetakan_akun_110103_usd_branch_538183507_ke_110104(): void
+    {
+        $xml = <<<'XML'
+<?xml version="1.0"?>
+<NMEXML EximID="1167" BranchCode="538183507">
+  <TRANSACTIONS OnError="CONTINUE">
+    <JV operation="Add" REQUESTID="1">
+      <TRANSACTIONID>1342816</TRANSACTIONID>
+      <ACCOUNTLINE operation="Add">
+        <KeyID>0</KeyID><GLACCOUNT>110103</GLACCOUNT><GLAMOUNT>1800000000</GLAMOUNT>
+        <DESCRIPTION/><RATE>18000</RATE><PRIMEAMOUNT>100000</PRIMEAMOUNT>
+        <CURRENCYNAME>USD</CURRENCYNAME>
+      </ACCOUNTLINE>
+      <ACCOUNTLINE operation="Add">
+        <KeyID>1</KeyID><GLACCOUNT>110201</GLACCOUNT><GLAMOUNT>-1800000000</GLAMOUNT>
+        <DESCRIPTION/><RATE>1</RATE><PRIMEAMOUNT>-1800000000</PRIMEAMOUNT>
+        <CURRENCYNAME>IDR</CURRENCYNAME>
+      </ACCOUNTLINE>
+      <JVNUMBER>DBK-TEST-BRANCH</JVNUMBER>
+      <TRANSDATE>2026-12-10</TRANSDATE>
+      <SOURCE>GL</SOURCE>
+      <TRANSTYPE>journal voucher</TRANSTYPE>
+      <TRANSDESCRIPTION>Pembelian valuta asing USD</TRANSDESCRIPTION>
+      <JVAMOUNT>1800000000</JVAMOUNT>
+    </JV>
+  </TRANSACTIONS>
+</NMEXML>
+XML;
+
+        $this->fakeExternalAccounts(
+            ['110103', '110104', '110201'],
+            ['110103' => 'CNY', '110104' => 'USD', '110201' => 'IDR']
+        );
+
+        app(JournalVoucherExternalService::class)->store($xml, 'test.xml', null);
+
+        $voucher = JournalVoucher::with('lines')->where('number', 'DBK-TEST-BRANCH')->firstOrFail();
+        $this->assertSame(JournalVoucher::STATUS_READY, $voucher->status);
+        $this->assertSame('110104', $voucher->lines->firstWhere('account_internal', '110103')->account_external);
+        $this->assertSame('110201', $voucher->lines->firstWhere('account_internal', '110201')->account_external);
     }
 
     public function test_validate_menolak_akun_belum_mapping_dan_tidak_seimbang(): void
