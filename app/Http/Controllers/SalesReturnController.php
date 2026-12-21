@@ -11,21 +11,21 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 class SalesReturnController extends Controller
 {
     /**
-     * Singkatan & nama bulan bahasa Indonesia dari export Accurate.
+     * Singkatan & nama bulan bahasa Indonesia dan Inggris dari export Accurate.
      */
-    private const MONTHS_ID = [
-        'jan' => 1, 'januari' => 1,
-        'feb' => 2, 'februari' => 2,
-        'mar' => 3, 'maret' => 3,
+    private const MONTHS = [
+        'jan' => 1, 'januari' => 1, 'january' => 1,
+        'feb' => 2, 'februari' => 2, 'february' => 2,
+        'mar' => 3, 'maret' => 3, 'march' => 3,
         'apr' => 4, 'april' => 4,
-        'mei' => 5,
-        'jun' => 6, 'juni' => 6,
-        'jul' => 7, 'juli' => 7,
-        'agu' => 8, 'agt' => 8, 'ags' => 8, 'agustus' => 8,
+        'mei' => 5, 'may' => 5,
+        'jun' => 6, 'juni' => 6, 'june' => 6,
+        'jul' => 7, 'juli' => 7, 'july' => 7,
+        'agu' => 8, 'agt' => 8, 'ags' => 8, 'agustus' => 8, 'aug' => 8, 'august' => 8,
         'sep' => 9, 'sept' => 9, 'september' => 9,
-        'okt' => 10, 'oktober' => 10,
+        'okt' => 10, 'oktober' => 10, 'oct' => 10, 'october' => 10,
         'nov' => 11, 'november' => 11,
-        'des' => 12, 'desember' => 12,
+        'des' => 12, 'desember' => 12, 'dec' => 12, 'december' => 12,
     ];
 
     public function index(Request $request)
@@ -204,7 +204,7 @@ class SalesReturnController extends Controller
 
         // Format export Accurate: "02 Mei 2026", "2 Agustus 2026", dst.
         if (preg_match('/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/', $value, $matches)) {
-            $month = self::MONTHS_ID[strtolower($matches[2])] ?? null;
+            $month = self::MONTHS[strtolower($matches[2])] ?? null;
 
             if ($month !== null) {
                 return Carbon::createFromDate((int) $matches[3], $month, (int) $matches[1])->format('Y-m-d');
