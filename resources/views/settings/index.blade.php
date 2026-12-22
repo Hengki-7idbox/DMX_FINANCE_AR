@@ -123,6 +123,11 @@
                            class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
                 </div>
                 <div>
+                    <label for="pelunasan_other_expense_account" class="mb-1 block text-xs font-medium text-muted-foreground">Akun Biaya Lain-lain</label>
+                    <input type="text" id="pelunasan_other_expense_account" name="pelunasan_other_expense_account" value="{{ old('pelunasan_other_expense_account', $settings['pelunasan_other_expense_account'] ?? '602800') }}"
+                           class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                </div>
+                <div>
                     <label for="pelunasan_titipan_account" class="mb-1 block text-xs font-medium text-muted-foreground">Akun Uang Titipan</label>
                     <input type="text" id="pelunasan_titipan_account" name="pelunasan_titipan_account" value="{{ old('pelunasan_titipan_account', $settings['pelunasan_titipan_account'] ?? '210205') }}"
                            class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />

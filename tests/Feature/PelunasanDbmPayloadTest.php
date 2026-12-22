@@ -177,6 +177,25 @@ class PelunasanDbmPayloadTest extends TestCase
         $this->assertArrayNotHasKey('410300', $discounts);
     }
 
+    public function test_payload_0262_kelebihan_1_rupiah_dipangkas_dari_diskon(): void
+    {
+        $receipt = $this->makeReceipt([
+            'ar_invoice_id' => 'DMXS26010418',
+            'payment_amount' => 409980,
+            'xml_discount_lines' => [['accountNo' => '602100', 'amount' => 9999]],
+            'invoice_total' => 419978,
+            'invoice_dpp' => 378359,
+            'invoice_ppn' => 41619,
+        ]);
+
+        $payload = app(PelunasanDbmService::class)->payload($receipt);
+        $item = $payload['detailInvoice'][0];
+
+        $this->assertSame(419978.0, (float) $item['paymentAmount']);
+        $this->assertSame(409980.0, (float) $payload['chequeAmount']);
+        $this->assertSame(['602200' => 9998.0], $this->discounts($payload));
+    }
+
     public function test_selisih_lebih_bayar_kecil_masuk_pendapatan_lain_lain(): void
     {
         $receipt = $this->makeReceipt([

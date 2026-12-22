@@ -498,4 +498,109 @@ class PelunasanDbmSplitDateTest extends TestCase
         $this->assertSame(['DMXB26020686'], $receipt->lines->pluck('ar_invoice_id')->all());
         $this->assertDatabaseMissing('dbm_receipts', ['parent_receipt_id' => $receipt->id]);
     }
+
+    public function test_push_0262_selisih_lebih_1_rupiah_membuat_jurnal_pendapatan_lain_lain(): void
+    {
+        $upload = DbmUpload::create([
+            'file_name' => 'februari-0262.xml',
+            'receipt_count' => 1,
+            'line_count' => 1,
+            'total_amount' => 409980,
+        ]);
+
+        $receipt = DbmReceipt::create([
+            'upload_id' => $upload->id,
+            'sequence_no' => 'DBM-2602-0262',
+            'branch' => 'JKT',
+            'payment_date' => '2026-02-05',
+            'bank_account' => '110201',
+            'cheque_date' => '2026-02-05',
+            'cheque_amount' => 409980,
+            'bill_to_id' => 'PUR D-6',
+            'bill_to_id_ext' => 'NPWP-135',
+            'is_ppn' => true,
+            'status' => DbmReceipt::STATUS_FAILED,
+            'message' => 'Pembayaran faktur "DMXS26010418" melebihi nilai piutang fakturnya',
+        ]);
+
+        $receipt->lines()->create([
+            'ar_invoice_id' => 'DMXS26010418',
+            'invoice_date' => '2026-01-07',
+            'payment_amount' => 409980,
+            'disctaken_amount' => 0,
+            'xml_discount_lines' => [['accountNo' => '602100', 'amount' => 9999]],
+            'invoice_total' => 419978,
+            'invoice_dpp' => 378359,
+            'invoice_ppn' => 41619,
+        ]);
+
+        $salesPayloads = [];
+        $journalPayloads = [];
+
+        $client = Mockery::mock(AccurateApiClient::class);
+        $client->shouldReceive('configured')->andReturn(true);
+        $client->shouldReceive('get')->once()
+            ->with('/accurate/api/sales-receipt/list.do', Mockery::type('array'))
+            ->andReturn(['ok' => true, 'body' => ['d' => []], 'message' => null]);
+
+        $client->shouldReceive('post')->once()
+            ->with('/accurate/api/sales-receipt/save.do', Mockery::on(function ($payload) use (&$salesPayloads) {
+                $salesPayloads[] = $payload;
+
+                return true;
+            }))
+            ->andReturn([
+                'ok' => true, 'status' => 200,
+                'body' => ['d' => ['id' => 301, 'number' => 'DBM-2602-0262']],
+                'message' => null,
+            ]);
+
+        $client->shouldReceive('findByNumber')->once()
+            ->with('journal-voucher', 'RND-DBM-2602-0262')
+            ->andReturn(null);
+
+        $client->shouldReceive('post')->once()
+            ->with('/accurate/api/journal-voucher/save.do', Mockery::on(function ($payload) use (&$journalPayloads) {
+                $journalPayloads[] = $payload;
+
+                return true;
+            }))
+            ->andReturn([
+                'ok' => true, 'status' => 200,
+                'body' => ['r' => ['id' => 601, 'number' => 'RND-DBM-2602-0262']],
+                'message' => null,
+            ]);
+
+        $this->app->instance(AccurateApiClient::class, $client);
+        $this->app->forgetInstance(PelunasanDbmService::class);
+
+        $results = app(PelunasanDbmService::class)->push([$receipt->id], false, null);
+
+        $this->assertCount(1, $results);
+        $this->assertSame('sent', $results[0]['status']);
+        $this->assertTrue($results[0]['rounding_journal']['ok'] ?? false);
+
+        $receipt->refresh();
+        $this->assertSame(DbmReceipt::STATUS_SENT, $receipt->status);
+        $this->assertSame(301, $receipt->accurate_id);
+
+        $this->assertCount(1, $salesPayloads);
+        $sp = $salesPayloads[0];
+        $this->assertSame(419978.0, (float) $sp['detailInvoice'][0]['paymentAmount']);
+        $this->assertSame(409980.0, (float) $sp['chequeAmount']);
+        $this->assertSame('602200', $sp['detailInvoice'][0]['detailDiscount'][0]['accountNo']);
+        $this->assertSame(9998.0, (float) $sp['detailInvoice'][0]['detailDiscount'][0]['amount']);
+
+        $this->assertCount(1, $journalPayloads);
+        $jp = $journalPayloads[0];
+        $this->assertSame('RND-DBM-2602-0262', $jp['number']);
+        $this->assertSame('05/02/2026', $jp['transDate']);
+        $this->assertCount(2, $jp['detailJournalVoucher']);
+        $this->assertSame('602200', $jp['detailJournalVoucher'][0]['accountNo']);
+        $this->assertSame('DEBIT', $jp['detailJournalVoucher'][0]['amountType']);
+        $this->assertSame(1.0, (float) $jp['detailJournalVoucher'][0]['amount']);
+        $this->assertSame('710400', $jp['detailJournalVoucher'][1]['accountNo']);
+        $this->assertSame('CREDIT', $jp['detailJournalVoucher'][1]['amountType']);
+        $this->assertSame(1.0, (float) $jp['detailJournalVoucher'][1]['amount']);
+    }
 }

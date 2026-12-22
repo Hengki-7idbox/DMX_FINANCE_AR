@@ -28,13 +28,15 @@ class PelunasanRules
     public const STAMP_FEE_ACCOUNT = '602200';
     public const BANK_FEE_ACCOUNT = '602100';
     public const DEFAULT_OTHER_INCOME_ACCOUNT = '710400';
+    public const DEFAULT_OTHER_EXPENSE_ACCOUNT = '602800';
     // Harus akun liabilitas (OTHER_CURRENT_LIABILITY), bukan ACCOUNT_PAYABLE:
     // akun AP mewajibkan vendor pada jurnal sehingga jurnal overpay gagal.
     public const DEFAULT_TITIPAN_ACCOUNT = '210205';
     public const DEFAULT_CLEARING_ACCOUNT = '110294';
     public const DEFAULT_AR_ACCOUNT = '110301';
     public const RESIDUAL_TOLERANCE = 25000.0;
-    public const OVERPAY_TOLERANCE = 25000.0;
+    public const OVERPAY_TOLERANCE = 10000.0;
+    public const SMALL_DIFF_LIMIT = 10000.0;
 
     /** Fallback hardcode — dipakai bila tabel mapping_accounts kosong/tidak ditemukan. */
     public const DISCOUNT_ACCOUNT_MAP = [
@@ -73,6 +75,17 @@ class PelunasanRules
     {
         return (string) (Setting::get('pelunasan_other_income_account')
             ?: self::DEFAULT_OTHER_INCOME_ACCOUNT);
+    }
+
+    public function otherExpenseAccount(): string
+    {
+        try {
+            $value = Setting::get('pelunasan_other_expense_account');
+        } catch (\Throwable) {
+            $value = null;
+        }
+
+        return (string) ($value ?: self::DEFAULT_OTHER_EXPENSE_ACCOUNT);
     }
 
     public function titipanAccount(): string
@@ -312,11 +325,14 @@ class PelunasanRules
             return ['amount' => 0.0, 'account' => null];
         }
 
+        // Selisih kurang <= Rp10.000 masuk Biaya Lain-lain.
+        if ($residual <= self::SMALL_DIFF_LIMIT) {
+            return ['amount' => $residual, 'account' => $this->otherExpenseAccount()];
+        }
+
         return [
             'amount' => $residual,
-            'account' => ((int) round($residual) === 10000)
-                ? self::STAMP_FEE_ACCOUNT
-                : self::BANK_FEE_ACCOUNT,
+            'account' => self::BANK_FEE_ACCOUNT,
         ];
     }
 

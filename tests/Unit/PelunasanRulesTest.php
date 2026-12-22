@@ -69,9 +69,9 @@ class PelunasanRulesTest extends TestCase
     public static function feeProvider(): array
     {
         return [
-            'tepat 10.000 -> stempel' => [10000.0, 10000.0, PelunasanRules::STAMP_FEE_ACCOUNT],
+            'tepat 10.000 -> biaya lain-lain' => [10000.0, 10000.0, PelunasanRules::DEFAULT_OTHER_EXPENSE_ACCOUNT],
+            '1 -> biaya lain-lain' => [1.0, 1.0, PelunasanRules::DEFAULT_OTHER_EXPENSE_ACCOUNT],
             '11.100 -> biaya bank' => [11100.0, 11100.0, PelunasanRules::BANK_FEE_ACCOUNT],
-            '1 -> biaya bank' => [1.0, 1.0, PelunasanRules::BANK_FEE_ACCOUNT],
             '25.000 -> biaya bank' => [25000.0, 25000.0, PelunasanRules::BANK_FEE_ACCOUNT],
             'di atas 25.000 -> tidak ditutup' => [25001.0, 0.0, null],
             'nol' => [0.0, 0.0, null],

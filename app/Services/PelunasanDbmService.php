@@ -437,37 +437,15 @@ class PelunasanDbmService
             : $this->rules->bankAccount($receipt->bank_account, $branch);
 
         foreach ($receipt->lines as $line) {
-            $discounts = [];
-
-            if ((float) $line->ppn_discount > 0) {
-                $discounts[] = [
-                    'accountNo' => $discAccount,
-                    'amount' => (float) $line->ppn_discount,
-                ];
-            }
-
-            foreach ((array) $line->xml_discount_lines as $discount) {
-                $accountNo = $this->rules->mapDiscountAccount((string) ($discount['accountNo'] ?? ''), $branch);
-                $amount = (float) ($discount['amount'] ?? 0);
-                if ($accountNo !== '' && $amount != 0.0) {
-                    $discounts[] = ['accountNo' => $accountNo, 'amount' => $amount];
-                }
-            }
-
-            if ((float) $line->fee_amount > 0) {
-                $discounts[] = [
-                    'accountNo' => (string) ($line->fee_account ?: PelunasanRules::BANK_FEE_ACCOUNT),
-                    'amount' => (float) $line->fee_amount,
-                ];
-            }
+            $lineData = $this->linePayloadData($line, $discAccount, $branch);
 
             $item = [
                 'invoiceNo' => (string) $line->ar_invoice_id,
-                'paymentAmount' => $line->apiPaymentAmount(),
+                'paymentAmount' => $lineData['payment_amount'],
             ];
 
-            if ($discounts !== []) {
-                $item['detailDiscount'] = $discounts;
+            if ($lineData['discounts'] !== []) {
+                $item['detailDiscount'] = $lineData['discounts'];
             }
 
             $detail[] = $item;
@@ -496,6 +474,252 @@ class PelunasanDbmService
         }
 
         return $payload;
+    }
+
+    /**
+     * Susun diskon efektif + paymentAmount satu baris.
+     *
+     * Bila total (uang + diskon + biaya) melebihi total invoice di Accurate
+     * karena pembulatan (<= Rp10.000), diskon dipangkas sebesar kelebihan agar
+     * paymentAmount tidak melebihi piutang. Kelebihan dicatat sebagai
+     * Pendapatan Lain-lain lewat jurnal penyesuaian.
+     *
+     * @return array{
+     *   discounts:array<int,array{accountNo:string,amount:float}>,
+     *   payment_amount:float,
+     *   rounding_gain:float,
+     *   rounding_account:?string
+     * }
+     */
+    private function linePayloadData(DbmReceiptLine $line, string $discAccount, string $branch): array
+    {
+        $discounts = [];
+
+        if ((float) $line->ppn_discount > 0) {
+            $discounts[] = [
+                'accountNo' => $discAccount,
+                'amount' => (float) $line->ppn_discount,
+            ];
+        }
+
+        foreach ((array) $line->xml_discount_lines as $discount) {
+            $accountNo = $this->rules->mapDiscountAccount((string) ($discount['accountNo'] ?? ''), $branch);
+            $amount = (float) ($discount['amount'] ?? 0);
+            if ($accountNo !== '' && $amount != 0.0) {
+                $discounts[] = ['accountNo' => $accountNo, 'amount' => $amount];
+            }
+        }
+
+        if ((float) $line->fee_amount > 0) {
+            $discounts[] = [
+                'accountNo' => (string) ($line->fee_account ?: PelunasanRules::BANK_FEE_ACCOUNT),
+                'amount' => (float) $line->fee_amount,
+            ];
+        }
+
+        $paymentAmount = round(
+            (float) $line->payment_amount + array_sum(array_column($discounts, 'amount')),
+            2
+        );
+
+        $roundingGain = 0.0;
+        $roundingAccount = null;
+        $cap = $line->invoice_total !== null ? (float) $line->invoice_total : null;
+
+        if ($cap !== null && $paymentAmount > $cap + 0.005) {
+            $excess = round($paymentAmount - $cap, 2);
+
+            if ($excess > 0 && $excess <= PelunasanRules::SMALL_DIFF_LIMIT) {
+                $remaining = $excess;
+
+                for ($i = count($discounts) - 1; $i >= 0 && $remaining > 0; $i--) {
+                    $amount = (float) $discounts[$i]['amount'];
+                    $take = min($amount, $remaining);
+                    if ($take <= 0) {
+                        continue;
+                    }
+
+                    if ($roundingAccount === null) {
+                        $roundingAccount = (string) $discounts[$i]['accountNo'];
+                    }
+
+                    $newAmount = round($amount - $take, 2);
+                    if ($newAmount <= 0.005) {
+                        unset($discounts[$i]);
+                    } else {
+                        $discounts[$i]['amount'] = $newAmount;
+                    }
+
+                    $remaining = round($remaining - $take, 2);
+                }
+
+                $discounts = array_values($discounts);
+                $paymentAmount = round(
+                    (float) $line->payment_amount + array_sum(array_column($discounts, 'amount')),
+                    2
+                );
+                $roundingGain = round($excess - $remaining, 2);
+
+                if ($remaining > 0) {
+                    // Uang masuk sendiri melebihi total invoice: batasi ke total
+                    // invoice; sisa kelebihan dianggap selisih lebih pembulatan.
+                    $paymentAmount = round($cap, 2);
+                    if ($roundingAccount === null) {
+                        $roundingAccount = $this->rules->otherExpenseAccount();
+                    }
+                }
+
+                if ($roundingGain <= 0) {
+                    $roundingGain = 0.0;
+                    $roundingAccount = null;
+                }
+            }
+        }
+
+        return [
+            'discounts' => $discounts,
+            'payment_amount' => $paymentAmount,
+            'rounding_gain' => $roundingGain,
+            'rounding_account' => $roundingAccount,
+        ];
+    }
+
+    /**
+     * Rencana jurnal selisih lebih pembulatan (<= Rp10.000) -> Pendapatan Lain-lain.
+     *
+     * @return array{
+     *   amount:float,
+     *   debit_accounts:array<string,float>,
+     *   credit_account:string,
+     *   number:string
+     * }|null
+     */
+    private function roundingGainPlan(DbmReceipt $receipt): ?array
+    {
+        $receipt->loadMissing('lines');
+        if ($receipt->lines->isEmpty()) {
+            return null;
+        }
+
+        $branch = $receipt->branch ?? 'JKT';
+        $discAccount = $this->rules->mapDiscountAccount($this->rules->discAccount(), $branch);
+        $total = 0.0;
+        $debits = [];
+
+        foreach ($receipt->lines as $line) {
+            $data = $this->linePayloadData($line, $discAccount, $branch);
+            if ($data['rounding_gain'] <= 0 || $data['rounding_account'] === null) {
+                continue;
+            }
+
+            $acc = (string) $data['rounding_account'];
+            $debits[$acc] = round(($debits[$acc] ?? 0) + $data['rounding_gain'], 2);
+            $total = round($total + $data['rounding_gain'], 2);
+        }
+
+        if ($total <= 0) {
+            return null;
+        }
+
+        return [
+            'amount' => $total,
+            'debit_accounts' => $debits,
+            'credit_account' => $this->rules->otherIncomeAccount(),
+            'number' => 'RND-' . $receipt->sequence_no,
+        ];
+    }
+
+    /**
+     * Buat jurnal Dr akun diskon terkait / Cr Pendapatan Lain-lain untuk
+     * selisih lebih pembulatan yang tidak bisa dijadikan diskon.
+     *
+     * @return array<string,mixed>
+     */
+    private function createRoundingGainJournal(DbmReceipt $receipt): array
+    {
+        $plan = $this->roundingGainPlan($receipt);
+        if ($plan === null) {
+            return ['ok' => true, 'skipped' => true, 'message' => 'Tidak ada selisih lebih pembulatan.'];
+        }
+
+        if (! $this->client->configured()) {
+            return ['ok' => false, 'number' => $plan['number'], 'message' => 'API Accurate belum dikonfigurasi.'];
+        }
+
+        $existing = $this->client->findByNumber('journal-voucher', $plan['number']);
+        if ($existing !== null) {
+            return [
+                'ok' => true,
+                'skipped' => true,
+                'id' => $existing['id'] ?? null,
+                'number' => $plan['number'],
+                'message' => 'Jurnal pembulatan sudah ada.',
+            ];
+        }
+
+        $detail = [];
+        foreach ($plan['debit_accounts'] as $account => $amount) {
+            $detail[] = [
+                'accountNo' => (string) $account,
+                'amount' => $amount,
+                'amountType' => 'DEBIT',
+                'memo' => 'Penyesuaian pembulatan diskon - ' . $receipt->sequence_no,
+            ];
+        }
+        $detail[] = [
+            'accountNo' => $plan['credit_account'],
+            'amount' => $plan['amount'],
+            'amountType' => 'CREDIT',
+            'memo' => 'Pendapatan lain-lain pembulatan - ' . $receipt->sequence_no,
+        ];
+
+        $payload = [
+            'number' => $plan['number'],
+            'transDate' => $this->apiDate($receipt->payment_date),
+            'description' => 'Pembulatan selisih lebih - ' . $receipt->sequence_no,
+            'detailJournalVoucher' => $detail,
+        ];
+
+        $res = $this->client->post('/accurate/api/journal-voucher/save.do', $payload);
+        usleep(130000);
+
+        if (! ($res['ok'] ?? false)) {
+            return [
+                'ok' => false,
+                'number' => $plan['number'],
+                'message' => $res['message'] ?? 'Gagal membuat jurnal pembulatan.',
+            ];
+        }
+
+        $saved = $res['body']['r'] ?? $res['body']['d'] ?? null;
+
+        return [
+            'ok' => true,
+            'id' => is_array($saved) ? ($saved['id'] ?? null) : null,
+            'number' => $plan['number'],
+            'amount' => $plan['amount'],
+            'account' => $plan['credit_account'],
+            'type' => 'Pendapatan Lain-lain',
+        ];
+    }
+
+    private function deleteRoundingGainJournal(DbmReceipt $receipt): void
+    {
+        if ($this->roundingGainPlan($receipt) === null) {
+            return;
+        }
+
+        $existing = $this->client->findByNumber(
+            'journal-voucher',
+            'RND-' . $receipt->sequence_no
+        );
+
+        if ($existing === null) {
+            return;
+        }
+
+        $this->client->delete('journal-voucher', (int) $existing['id']);
+        usleep(130000);
     }
 
     /**
@@ -1515,6 +1739,7 @@ class PelunasanDbmService
                 $errors[] = 'Cek jurnal titipan: ' . $e->getMessage();
             }
         } else {
+            $this->deleteRoundingGainJournal($parent);
             try {
                 $journalNumber = $this->overpayJournalNumber($parent);
                 $existing = $this->client->findByNumber('journal-voucher', $journalNumber);
@@ -1794,16 +2019,23 @@ class PelunasanDbmService
 
         $payload = $this->payload($receipt, $updateId);
 
-        $lineInfo = $receipt->lines->map(fn (DbmReceiptLine $line) => [
-            'invoice' => (string) $line->ar_invoice_id,
-            'cash' => (float) $line->payment_amount,
-            'xml_discount' => $line->xmlDiscountTotal(),
-            'ppn_discount' => (float) $line->ppn_discount,
-            'fee' => (float) $line->fee_amount,
-            'fee_account' => $line->fee_account,
-            'payment_amount' => $line->apiPaymentAmount(),
-            'invoice_total' => $line->invoice_total !== null ? (float) $line->invoice_total : null,
-        ])->values()->all();
+        $lineBranch = $receipt->branch ?? 'JKT';
+        $lineDiscAccount = $this->rules->mapDiscountAccount($this->rules->discAccount(), $lineBranch);
+        $lineInfo = $receipt->lines->map(function (DbmReceiptLine $line) use ($lineBranch, $lineDiscAccount) {
+            $data = $this->linePayloadData($line, $lineDiscAccount, $lineBranch);
+
+            return [
+                'invoice' => (string) $line->ar_invoice_id,
+                'cash' => (float) $line->payment_amount,
+                'xml_discount' => $line->xmlDiscountTotal(),
+                'ppn_discount' => (float) $line->ppn_discount,
+                'fee' => (float) $line->fee_amount,
+                'fee_account' => $line->fee_account,
+                'payment_amount' => $data['payment_amount'],
+                'rounding_gain' => $data['rounding_gain'],
+                'invoice_total' => $line->invoice_total !== null ? (float) $line->invoice_total : null,
+            ];
+        })->values()->all();
 
         if ($dryRun) {
             return $base + [
@@ -1856,6 +2088,11 @@ class PelunasanDbmService
             }
         }
 
+        $roundingJournal = $this->createRoundingGainJournal($receipt);
+        if (! ($roundingJournal['ok'] ?? false)) {
+            $note = trim((string) $note . ' Jurnal pembulatan gagal: ' . ($roundingJournal['message'] ?? 'unknown'));
+        }
+
         $receipt->update([
             'status' => DbmReceipt::STATUS_SENT,
             'accurate_id' => $accurateId,
@@ -1874,6 +2111,7 @@ class PelunasanDbmService
             'lines' => $lineInfo,
             'overpay' => $overpay,
             'journal' => $journal,
+            'rounding_journal' => $roundingJournal,
             'warnings' => $validation['warnings'],
         ];
     }
@@ -2178,16 +2416,23 @@ class PelunasanDbmService
 
             $payload = $this->payload($receipt);
 
-            $lines = $receipt->lines->map(fn (DbmReceiptLine $line) => [
-                'invoice' => (string) $line->ar_invoice_id,
-                'cash' => (float) $line->payment_amount,
-                'xml_discount' => $line->xmlDiscountTotal(),
-                'ppn_discount' => (float) $line->ppn_discount,
-                'fee' => (float) $line->fee_amount,
-                'fee_account' => $line->fee_account,
-                'payment_amount' => $line->apiPaymentAmount(),
-                'invoice_total' => $line->invoice_total !== null ? (float) $line->invoice_total : null,
-            ])->values()->all();
+            $lineBranch = $receipt->branch ?? 'JKT';
+            $lineDiscAccount = $this->rules->mapDiscountAccount($this->rules->discAccount(), $lineBranch);
+            $lines = $receipt->lines->map(function (DbmReceiptLine $line) use ($lineBranch, $lineDiscAccount) {
+                $data = $this->linePayloadData($line, $lineDiscAccount, $lineBranch);
+
+                return [
+                    'invoice' => (string) $line->ar_invoice_id,
+                    'cash' => (float) $line->payment_amount,
+                    'xml_discount' => $line->xmlDiscountTotal(),
+                    'ppn_discount' => (float) $line->ppn_discount,
+                    'fee' => (float) $line->fee_amount,
+                    'fee_account' => $line->fee_account,
+                    'payment_amount' => $data['payment_amount'],
+                    'rounding_gain' => $data['rounding_gain'],
+                    'invoice_total' => $line->invoice_total !== null ? (float) $line->invoice_total : null,
+                ];
+            })->values()->all();
 
             $newDiscount = 0.0;
             foreach ($lines as $line) {
@@ -2279,6 +2524,7 @@ class PelunasanDbmService
             }
 
             $this->deleteOverpayJournal($receipt);
+            $this->deleteRoundingGainJournal($receipt);
 
             $res = $this->client->delete('sales-receipt', (int) $accurateId);
             usleep(130000);
@@ -2364,6 +2610,7 @@ class PelunasanDbmService
                 } else {
                     // Jurnal selisih harus dihapus lebih dulu supaya saldo overpay kembali.
                     $this->deleteOverpayJournal($receipt);
+            $this->deleteRoundingGainJournal($receipt);
 
                     $accurateId = $receipt->accurate_id;
                     if ($accurateId === null) {
