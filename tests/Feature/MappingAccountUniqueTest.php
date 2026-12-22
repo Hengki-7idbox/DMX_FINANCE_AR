@@ -96,6 +96,45 @@ class MappingAccountUniqueTest extends TestCase
         $this->assertSame('BANK BCA', $account->fresh()->nama);
     }
 
+    public function test_tambah_mapping_tanpa_nama_disimpan_sebagai_string_kosong(): void
+    {
+        $this->actingAs($this->user)
+            ->post(route('mapping-accounts.store'), [
+                'branch' => 'SBY',
+                'jenis' => 'DISCOUNT',
+                'kode_internal' => '110705',
+                'kode_external' => '110704',
+                'nama' => '',
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('mapping-accounts.index'));
+
+        $account = MappingAccount::where('branch', 'SBY')
+            ->where('kode_internal', '110705')
+            ->first();
+
+        $this->assertNotNull($account);
+        $this->assertSame('', $account->nama);
+    }
+
+    public function test_update_mapping_tanpa_nama_disimpan_sebagai_string_kosong(): void
+    {
+        $account = $this->account('SBY', 'DISCOUNT', '110705', '110704', 'Nama Lama');
+
+        $this->actingAs($this->user)
+            ->put(route('mapping-accounts.update', $account), [
+                'branch' => 'SBY',
+                'jenis' => 'DISCOUNT',
+                'kode_internal' => '110705',
+                'kode_external' => '110704',
+                'nama' => '',
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('mapping-accounts.index'));
+
+        $this->assertSame('', $account->fresh()->nama);
+    }
+
     public function test_jenis_dan_cabang_tidak_dikenal_ditolak(): void
     {
         $this->actingAs($this->user)

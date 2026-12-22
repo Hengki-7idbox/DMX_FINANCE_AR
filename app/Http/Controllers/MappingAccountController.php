@@ -53,6 +53,9 @@ class MappingAccountController extends Controller
             'nama' => 'nullable|string|max:255',
         ], $this->validationMessages());
 
+        // Kolom DB `nama` NOT NULL; field opsional disimpan sebagai string kosong.
+        $validated['nama'] = trim((string) ($validated['nama'] ?? ''));
+
         try {
             MappingAccount::create($validated);
         } catch (UniqueConstraintViolationException $e) {
@@ -96,6 +99,8 @@ class MappingAccountController extends Controller
             'kode_external' => 'required|string|max:50',
             'nama' => 'nullable|string|max:255',
         ], $this->validationMessages());
+
+        $validated['nama'] = trim((string) ($validated['nama'] ?? ''));
 
         try {
             $account->update($validated);
