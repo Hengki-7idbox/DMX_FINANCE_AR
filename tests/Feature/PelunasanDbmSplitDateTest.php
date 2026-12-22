@@ -603,4 +603,81 @@ class PelunasanDbmSplitDateTest extends TestCase
         $this->assertSame('CREDIT', $jp['detailJournalVoucher'][1]['amountType']);
         $this->assertSame(1.0, (float) $jp['detailJournalVoucher'][1]['amount']);
     }
+
+    public function test_push_0746_kelebihan_uang_19_929_dibiarkan_overpay_customer(): void
+    {
+        $upload = DbmUpload::create([
+            'file_name' => 'januari-0746.xml',
+            'receipt_count' => 1,
+            'line_count' => 1,
+            'total_amount' => 144929,
+        ]);
+
+        $receipt = DbmReceipt::create([
+            'upload_id' => $upload->id,
+            'sequence_no' => 'DBM-2601-0746',
+            'branch' => 'JKT',
+            'payment_date' => '2026-01-15',
+            'bank_account' => '110201',
+            'cheque_date' => '2026-01-15',
+            'cheque_amount' => 144929,
+            'bill_to_id' => 'CASH 001 - C',
+            'bill_to_id_ext' => 'TNPWP-030',
+            'is_ppn' => false,
+            'status' => DbmReceipt::STATUS_FAILED,
+            'message' => 'Pembayaran faktur "DMXS26011041" melebihi nilai piutang fakturnya',
+        ]);
+
+        $receipt->lines()->create([
+            'ar_invoice_id' => 'DMXS26011041',
+            'invoice_date' => '2026-01-15',
+            'payment_amount' => 144929,
+            'disctaken_amount' => 0,
+            'invoice_total' => 125000,
+            'invoice_dpp' => 0,
+            'invoice_ppn' => 0,
+        ]);
+
+        $salesPayloads = [];
+
+        $client = Mockery::mock(AccurateApiClient::class);
+        $client->shouldReceive('configured')->andReturn(true);
+        $client->shouldReceive('get')->once()
+            ->with('/accurate/api/sales-receipt/list.do', Mockery::type('array'))
+            ->andReturn(['ok' => true, 'body' => ['d' => []], 'message' => null]);
+
+        $client->shouldReceive('post')->once()
+            ->with('/accurate/api/sales-receipt/save.do', Mockery::on(function ($payload) use (&$salesPayloads) {
+                $salesPayloads[] = $payload;
+
+                return true;
+            }))
+            ->andReturn([
+                'ok' => true, 'status' => 200,
+                'body' => ['d' => ['id' => 901, 'number' => 'DBM-2601-0746']],
+                'message' => null,
+            ]);
+
+        $client->shouldNotReceive('post')->with('/accurate/api/journal-voucher/save.do', Mockery::any());
+        $client->shouldNotReceive('findByNumber');
+
+        $this->app->instance(AccurateApiClient::class, $client);
+        $this->app->forgetInstance(PelunasanDbmService::class);
+
+        $results = app(PelunasanDbmService::class)->push([$receipt->id], false, null);
+
+        $this->assertCount(1, $results);
+        $this->assertSame('sent', $results[0]['status']);
+        $this->assertNull($results[0]['overpay'] ?? null);
+
+        $receipt->refresh();
+        $this->assertSame(DbmReceipt::STATUS_SENT, $receipt->status);
+        $this->assertSame(901, $receipt->accurate_id);
+
+        $this->assertCount(1, $salesPayloads);
+        $sp = $salesPayloads[0];
+        $this->assertSame(144929.0, (float) $sp['chequeAmount']);
+        $this->assertSame(125000.0, (float) $sp['detailInvoice'][0]['paymentAmount']);
+        $this->assertArrayNotHasKey('detailDiscount', $sp['detailInvoice'][0]);
+    }
 }

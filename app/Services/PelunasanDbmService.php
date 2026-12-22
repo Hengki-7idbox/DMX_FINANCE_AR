@@ -524,55 +524,52 @@ class PelunasanDbmService
 
         $roundingGain = 0.0;
         $roundingAccount = null;
+        $cashExcess = 0.0;
         $cap = $line->invoice_total !== null ? (float) $line->invoice_total : null;
 
         if ($cap !== null && $paymentAmount > $cap + 0.005) {
             $excess = round($paymentAmount - $cap, 2);
+            $remaining = $excess;
 
-            if ($excess > 0 && $excess <= PelunasanRules::SMALL_DIFF_LIMIT) {
-                $remaining = $excess;
-
-                for ($i = count($discounts) - 1; $i >= 0 && $remaining > 0; $i--) {
-                    $amount = (float) $discounts[$i]['amount'];
-                    $take = min($amount, $remaining);
-                    if ($take <= 0) {
-                        continue;
-                    }
-
-                    if ($roundingAccount === null) {
-                        $roundingAccount = (string) $discounts[$i]['accountNo'];
-                    }
-
-                    $newAmount = round($amount - $take, 2);
-                    if ($newAmount <= 0.005) {
-                        unset($discounts[$i]);
-                    } else {
-                        $discounts[$i]['amount'] = $newAmount;
-                    }
-
-                    $remaining = round($remaining - $take, 2);
+            // Pangkas diskon dulu sampai paymentAmount <= total invoice.
+            for ($i = count($discounts) - 1; $i >= 0 && $remaining > 0; $i--) {
+                $amount = (float) $discounts[$i]['amount'];
+                $take = min($amount, $remaining);
+                if ($take <= 0) {
+                    continue;
                 }
 
-                $discounts = array_values($discounts);
+                if ($roundingAccount === null) {
+                    $roundingAccount = (string) $discounts[$i]['accountNo'];
+                }
+
+                $newAmount = round($amount - $take, 2);
+                if ($newAmount <= 0.005) {
+                    unset($discounts[$i]);
+                } else {
+                    $discounts[$i]['amount'] = $newAmount;
+                }
+
+                $remaining = round($remaining - $take, 2);
+            }
+
+            $discounts = array_values($discounts);
+            $trimmed = round($excess - $remaining, 2);
+
+            if ($remaining > 0) {
+                // Uang masuk sendiri melebihi total invoice: batasi paymentAmount
+                // ke total invoice; sisa uang menjadi overpay customer di Accurate.
+                $cashExcess = round($remaining, 2);
+                $paymentAmount = round($cap, 2);
+            } else {
                 $paymentAmount = round(
                     (float) $line->payment_amount + array_sum(array_column($discounts, 'amount')),
                     2
                 );
-                $roundingGain = round($excess - $remaining, 2);
+            }
 
-                if ($remaining > 0) {
-                    // Uang masuk sendiri melebihi total invoice: batasi ke total
-                    // invoice; sisa kelebihan dianggap selisih lebih pembulatan.
-                    $paymentAmount = round($cap, 2);
-                    if ($roundingAccount === null) {
-                        $roundingAccount = $this->rules->otherExpenseAccount();
-                    }
-                }
-
-                if ($roundingGain <= 0) {
-                    $roundingGain = 0.0;
-                    $roundingAccount = null;
-                }
+            if ($trimmed > 0 && $roundingAccount !== null) {
+                $roundingGain = $trimmed;
             }
         }
 
@@ -581,6 +578,7 @@ class PelunasanDbmService
             'payment_amount' => $paymentAmount,
             'rounding_gain' => $roundingGain,
             'rounding_account' => $roundingAccount,
+            'cash_excess' => $cashExcess,
         ];
     }
 
@@ -729,12 +727,16 @@ class PelunasanDbmService
     public function overpayExcess(DbmReceipt $receipt): float
     {
         $receipt->loadMissing('lines');
+        $branch = $receipt->branch ?? 'JKT';
+        $discAccount = $this->rules->mapDiscountAccount($this->rules->discAccount(), $branch);
 
-        $cash = (float) $receipt->lines->sum(
-            fn (DbmReceiptLine $line) => (float) $line->payment_amount
-        );
+        $applied = 0.0;
+        foreach ($receipt->lines as $line) {
+            $data = $this->linePayloadData($line, $discAccount, $branch);
+            $applied += max(0.0, (float) $line->payment_amount - (float) $data['cash_excess']);
+        }
 
-        return round((float) $receipt->cheque_amount - $cash, 2);
+        return round((float) $receipt->cheque_amount - $applied, 2);
     }
 
     /**
@@ -1585,6 +1587,14 @@ class PelunasanDbmService
         if ($this->hasAnyChildren($receipt)) {
             $plan['account'] = $this->rules->clearingAccount();
             $plan['type'] = 'Titipan Customer - Clearing';
+
+            return $plan;
+        }
+
+        // Kelebihan uang masuk > Rp10.000 dibiarkan menggantung sebagai overpay
+        // customer di Accurate (tanpa jurnal reklasifikasi).
+        if ((float) $plan['amount'] > PelunasanRules::SMALL_DIFF_LIMIT) {
+            return null;
         }
 
         return $plan;
@@ -2409,7 +2419,7 @@ class PelunasanDbmService
                 $results[] = $base + [
                     'status' => 'failed',
                     'message' => 'Invoice belum ada / gagal dibaca: ' . implode(', ', $sync['missing']),
-                    'overpay' => $this->overpayPlan($receipt),
+                    'overpay' => $this->effectiveOverpayPlan($receipt),
                 ];
                 continue;
             }
@@ -2445,7 +2455,7 @@ class PelunasanDbmService
                 'payload' => $payload,
                 'lines' => $lines,
                 'new_discount' => round($newDiscount, 2),
-                'overpay' => $this->overpayPlan($receipt),
+                'overpay' => $this->effectiveOverpayPlan($receipt),
                 'warnings' => $sync['lunas'] !== []
                     ? ['Invoice sudah Lunas: ' . implode(', ', $sync['lunas'])]
                     : [],
