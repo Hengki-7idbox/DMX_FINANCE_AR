@@ -179,16 +179,42 @@ class DetailSaleController extends Controller
                 ->orderByDesc('r.id')
                 ->get(['l.ar_invoice_id', 'l.payment_amount', 'r.sequence_no', 'r.status', 'r.accurate_number']);
 
+            $rowsByDoc = [];
             foreach ($pelunasanRows as $row) {
-                $doc = (string) $row->ar_invoice_id;
-                if (isset($pelunasanMap[$doc])) {
-                    continue;
+                $rowsByDoc[(string) $row->ar_invoice_id][] = $row;
+            }
+
+            $invoiceAmountByDoc = $detailSales->pluck('invoice_amount', 'doc_number')->all();
+            foreach ($rowsByDoc as $doc => $rows) {
+                $seqs = [];
+                $total = 0.0;
+                $status = DbmReceipt::STATUS_READY;
+                $accurateNumber = null;
+
+                foreach ($rows as $row) {
+                    $seq = (string) $row->sequence_no;
+                    if (! in_array($seq, $seqs, true)) {
+                        $seqs[] = $seq;
+                    }
+                    $total += (float) $row->payment_amount;
+                    if ((string) $row->status === DbmReceipt::STATUS_SENT) {
+                        $status = DbmReceipt::STATUS_SENT;
+                    }
+                    if ($accurateNumber === null && $row->accurate_number) {
+                        $accurateNumber = $row->accurate_number;
+                    }
                 }
+
+                $invoiceAmount = (float) ($invoiceAmountByDoc[$doc] ?? 0);
                 $pelunasanMap[$doc] = [
-                    'no' => (string) $row->sequence_no,
-                    'amount' => (float) $row->payment_amount,
-                    'status' => (string) $row->status,
-                    'accurate_number' => $row->accurate_number,
+                    'no' => $seqs !== [] ? $seqs[0] : '-',
+                    'all_no' => $seqs,
+                    'count' => count($seqs),
+                    'amount' => round($total, 2),
+                    'invoice_amount' => $invoiceAmount,
+                    'partial' => $invoiceAmount > 0 && ($total + 0.005) < $invoiceAmount,
+                    'status' => $status,
+                    'accurate_number' => $accurateNumber,
                 ];
             }
         }

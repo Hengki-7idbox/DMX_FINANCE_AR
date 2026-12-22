@@ -1194,9 +1194,12 @@ class PelunasanDbmService
             $this->fillInvoiceDatesFromLocal($receipt);
             $this->splitDeferredInvoices($receipt);
             $hasChildren = $this->hasAnyChildren($receipt);
+            $isDepositParent = $hasChildren && $receipt->lines->isEmpty();
 
             $originalIndex = count($results);
-            $result = $this->pushSingle($receipt, $dryRun, $userId);
+            $result = $isDepositParent
+                ? $this->pushDepositParent($receipt, $dryRun, $userId)
+                : $this->pushSingle($receipt, $dryRun, $userId);
             $results[] = $result;
 
             $originalSent = $result['status'] === 'sent'
@@ -1453,6 +1456,7 @@ class PelunasanDbmService
 
         $parent->update([
             'status' => DbmReceipt::STATUS_FAILED,
+            'created_via' => DbmReceipt::CREATED_VIA_RECEIPT,
             'accurate_id' => null,
             'accurate_number' => null,
             'sent_at' => null,
@@ -1493,33 +1497,52 @@ class PelunasanDbmService
             }
         }
 
-        try {
-            $journalNumber = $this->overpayJournalNumber($parent);
-            $existing = $this->client->findByNumber('journal-voucher', $journalNumber);
-            if ($existing !== null && isset($existing['id'])) {
-                $res = $this->client->delete('journal-voucher', (int) $existing['id']);
-                usleep(130000);
-                if (! ($res['ok'] ?? false)) {
-                    $errors[] = 'Hapus jurnal ' . $journalNumber . ': ' . ($res['message'] ?? 'gagal');
+        if ($parent->created_via === DbmReceipt::CREATED_VIA_JOURNAL) {
+            // Induk kasus semua invoice deferred dibuat sebagai jurnal titipan.
+            try {
+                $journalNumber = (string) $parent->sequence_no;
+                $existing = $this->client->findByNumber('journal-voucher', $journalNumber);
+                $journalId = $existing['id'] ?? $parent->accurate_id;
+                if ($journalId !== null) {
+                    $res = $this->client->delete('journal-voucher', (int) $journalId);
+                    usleep(130000);
+                    if (! ($res['ok'] ?? false)) {
+                        $errors[] = 'Hapus jurnal titipan ' . $journalNumber . ': '
+                            . ($res['message'] ?? 'gagal');
+                    }
                 }
+            } catch (\Throwable $e) {
+                $errors[] = 'Cek jurnal titipan: ' . $e->getMessage();
             }
-        } catch (\Throwable $e) {
-            $errors[] = 'Cek jurnal OVP: ' . $e->getMessage();
-        }
-
-        if ($parent->status === DbmReceipt::STATUS_SENT || $parent->accurate_id !== null) {
-            $parentId = $parent->accurate_id;
-            if ($parentId === null) {
-                $found = $this->findReceipt((string) $parent->sequence_no);
-                $parentId = $found['id'] ?? null;
+        } else {
+            try {
+                $journalNumber = $this->overpayJournalNumber($parent);
+                $existing = $this->client->findByNumber('journal-voucher', $journalNumber);
+                if ($existing !== null && isset($existing['id'])) {
+                    $res = $this->client->delete('journal-voucher', (int) $existing['id']);
+                    usleep(130000);
+                    if (! ($res['ok'] ?? false)) {
+                        $errors[] = 'Hapus jurnal ' . $journalNumber . ': ' . ($res['message'] ?? 'gagal');
+                    }
+                }
+            } catch (\Throwable $e) {
+                $errors[] = 'Cek jurnal OVP: ' . $e->getMessage();
             }
 
-            if ($parentId !== null) {
-                $res = $this->client->delete('sales-receipt', (int) $parentId);
-                usleep(130000);
-                if (! ($res['ok'] ?? false)) {
-                    $errors[] = 'Hapus receipt induk ' . $parent->sequence_no . ': '
-                        . ($res['message'] ?? 'gagal');
+            if ($parent->status === DbmReceipt::STATUS_SENT || $parent->accurate_id !== null) {
+                $parentId = $parent->accurate_id;
+                if ($parentId === null) {
+                    $found = $this->findReceipt((string) $parent->sequence_no);
+                    $parentId = $found['id'] ?? null;
+                }
+
+                if ($parentId !== null) {
+                    $res = $this->client->delete('sales-receipt', (int) $parentId);
+                    usleep(130000);
+                    if (! ($res['ok'] ?? false)) {
+                        $errors[] = 'Hapus receipt induk ' . $parent->sequence_no . ': '
+                            . ($res['message'] ?? 'gagal');
+                    }
                 }
             }
         }
@@ -1531,6 +1554,146 @@ class PelunasanDbmService
         $this->rollbackSplitLocal($parent, $message . ' Semua transaksi terkait telah direvert.');
 
         return [];
+    }
+
+    /**
+     * Receipt induk yang SEMUA baris invoicenya bertanggal setelah tanggal
+     * pembayaran: tidak ada invoice yang bisa diterapkan di tanggal pembayaran,
+     * jadi uang masuk dicatat sebagai titipan/clearing lewat jurnal:
+     *   Dr Bank (cheque) / Cr Clearing Titipan.
+     *
+     * @return array<string,mixed>
+     */
+    private function pushDepositParent(DbmReceipt $receipt, bool $dryRun, ?int $userId = null): array
+    {
+        $base = $this->pushResultBase($receipt);
+
+        if ($receipt->status === DbmReceipt::STATUS_SENT) {
+            return $base + [
+                'status' => 'skipped',
+                'message' => 'Sudah terkirim (' . ($receipt->accurate_number ?: $receipt->sequence_no) . ').',
+            ];
+        }
+
+        $branch = $receipt->branch ?? 'JKT';
+        $bankNo = $this->rules->bankAccount($receipt->bank_account, $branch);
+        $clearingNo = $this->rules->clearingAccount();
+        $amount = round((float) $receipt->cheque_amount, 2);
+
+        $payload = [
+            'number' => (string) $receipt->sequence_no,
+            'transDate' => $this->apiDate($receipt->payment_date),
+            'description' => 'Titipan customer - ' . $receipt->sequence_no,
+            'detailJournalVoucher' => [
+                [
+                    'accountNo' => $bankNo,
+                    'amount' => $amount,
+                    'amountType' => 'DEBIT',
+                    'memo' => 'Uang masuk untuk titipan customer - ' . $receipt->sequence_no,
+                ],
+                [
+                    'accountNo' => $clearingNo,
+                    'amount' => $amount,
+                    'amountType' => 'CREDIT',
+                    'memo' => 'Titipan customer - ' . $receipt->sequence_no,
+                ],
+            ],
+        ];
+
+        if ($dryRun) {
+            return $base + [
+                'status' => 'ready',
+                'message' => 'Jurnal titipan (dry-run).',
+                'payload' => $payload,
+                'lines' => [],
+                'overpay' => null,
+                'warnings' => [],
+            ];
+        }
+
+        if (! $this->client->configured()) {
+            $message = 'API Accurate belum dikonfigurasi.';
+            $receipt->update(['status' => DbmReceipt::STATUS_FAILED, 'message' => $message]);
+
+            return $base + ['status' => 'failed', 'message' => $message];
+        }
+
+        $existing = $this->client->findByNumber('journal-voucher', (string) $receipt->sequence_no);
+        if ($existing !== null && isset($existing['id'])) {
+            $receipt->update([
+                'status' => DbmReceipt::STATUS_SENT,
+                'created_via' => DbmReceipt::CREATED_VIA_JOURNAL,
+                'accurate_id' => (int) $existing['id'],
+                'accurate_number' => (string) ($existing['number'] ?? $receipt->sequence_no),
+                'sent_at' => now(),
+                'message' => 'Jurnal titipan sudah ada di Accurate.',
+            ]);
+
+            return $base + [
+                'status' => 'sent',
+                'message' => 'Jurnal titipan sudah ada di Accurate.',
+                'accurate_id' => $existing['id'],
+                'accurate_number' => (string) ($existing['number'] ?? $receipt->sequence_no),
+                'lines' => [],
+                'overpay' => null,
+                'journal' => ['ok' => true, 'skipped' => true, 'id' => $existing['id'], 'number' => $receipt->sequence_no],
+                'warnings' => [],
+            ];
+        }
+
+        $res = $this->client->post('/accurate/api/journal-voucher/save.do', $payload);
+        usleep(130000);
+
+        if (! ($res['ok'] ?? false)) {
+            $message = $res['message'] ?? 'Gagal membuat jurnal titipan di Accurate.';
+            $receipt->update([
+                'status' => DbmReceipt::STATUS_FAILED,
+                'message' => $message,
+                'request_json' => json_encode($payload),
+                'response_json' => $this->responseLog($res['body'] ?? [], true),
+            ]);
+
+            return $base + ['status' => 'failed', 'message' => $message];
+        }
+
+        $saved = $res['body']['r'] ?? $res['body']['d'] ?? null;
+        $journalId = is_array($saved) ? ($saved['id'] ?? null) : null;
+        $journalNumber = is_array($saved) ? ($saved['number'] ?? null) : null;
+
+        if ($journalId === null) {
+            $found = $this->client->findByNumber('journal-voucher', (string) $receipt->sequence_no);
+            $journalId = $found['id'] ?? null;
+            $journalNumber = $found['number'] ?? null;
+        }
+
+        $receipt->update([
+            'status' => DbmReceipt::STATUS_SENT,
+            'created_via' => DbmReceipt::CREATED_VIA_JOURNAL,
+            'accurate_id' => $journalId,
+            'accurate_number' => (string) ($journalNumber ?: $receipt->sequence_no),
+            'sent_at' => now(),
+            'request_json' => json_encode($payload),
+            'response_json' => $this->responseLog($res['body'] ?? []),
+            'message' => 'Jurnal titipan ' . $receipt->sequence_no . ' dibuat di Accurate.',
+        ]);
+
+        return $base + [
+            'status' => 'sent',
+            'message' => 'Jurnal titipan ' . $receipt->sequence_no . ' dibuat di Accurate.',
+            'accurate_id' => $journalId,
+            'accurate_number' => (string) ($journalNumber ?: $receipt->sequence_no),
+            'lines' => [],
+            'overpay' => null,
+            'journal' => [
+                'ok' => true,
+                'id' => $journalId,
+                'number' => (string) ($journalNumber ?: $receipt->sequence_no),
+                'account' => $clearingNo,
+                'amount' => $amount,
+                'type' => 'Titipan Customer - Clearing',
+            ],
+            'warnings' => [],
+        ];
     }
 
     /**

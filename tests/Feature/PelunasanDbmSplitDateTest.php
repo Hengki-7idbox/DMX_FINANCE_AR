@@ -301,4 +301,201 @@ class PelunasanDbmSplitDateTest extends TestCase
         );
         $this->assertDatabaseMissing('dbm_receipts', ['parent_receipt_id' => $receipt->id]);
     }
+
+    private function makeAllDeferredReceipt(): DbmReceipt
+    {
+        $upload = DbmUpload::create([
+            'file_name' => 'februari-0604.xml',
+            'receipt_count' => 1,
+            'line_count' => 1,
+            'total_amount' => 500000,
+        ]);
+
+        $receipt = DbmReceipt::create([
+            'upload_id' => $upload->id,
+            'sequence_no' => 'DBM-2602-0604',
+            'branch' => 'JKT',
+            'payment_date' => '2026-02-11',
+            'bank_account' => '110201',
+            'cheque_date' => '2026-02-11',
+            'cheque_amount' => 500000,
+            'bill_to_id' => 'CASH 002 - C',
+            'bill_to_id_ext' => 'TNPWP-030',
+            'is_ppn' => false,
+            'status' => DbmReceipt::STATUS_FAILED,
+            'message' => 'Tidak ada baris invoice.',
+        ]);
+
+        $receipt->lines()->create([
+            'ar_invoice_id' => 'DMXB26020686',
+            'payment_amount' => 500000,
+            'disctaken_amount' => 0,
+        ]);
+
+        return $receipt->fresh('lines');
+    }
+
+    private function mockInvoiceMetaFor0604(AccurateApiClient $client): void
+    {
+        $client->shouldReceive('getMany')->once()
+            ->andReturnUsing(function (array $requests) {
+                $out = [];
+                foreach ($requests as $req) {
+                    $no = $req['query']['filter.number.val'] ?? '';
+                    if ($no === 'DMXB26020686') {
+                        $out[] = ['ok' => true, 'body' => ['d' => [[
+                            'id' => 6331, 'number' => 'DMXB26020686',
+                            'transDate' => '12/02/2026', 'totalAmount' => 1000000,
+                            'dppAmount' => 0, 'tax1Amount' => 0, 'statusName' => 'Belum Lunas',
+                        ]]], 'message' => null];
+                    } else {
+                        $out[] = ['ok' => true, 'body' => ['d' => []], 'message' => null];
+                    }
+                }
+
+                return $out;
+            });
+    }
+
+    public function test_semua_invoice_setelah_tanggal_pembayaran_dibuat_jurnal_titipan_lalu_turunan(): void
+    {
+        $receipt = $this->makeAllDeferredReceipt();
+        $journalPayloads = [];
+        $salesPayloads = [];
+
+        $client = Mockery::mock(AccurateApiClient::class);
+        $client->shouldReceive('configured')->andReturn(true);
+        $this->mockInvoiceMetaFor0604($client);
+
+        $client->shouldReceive('findByNumber')->once()
+            ->with('journal-voucher', 'DBM-2602-0604')
+            ->andReturn(null);
+
+        $client->shouldReceive('post')->once()
+            ->with('/accurate/api/journal-voucher/save.do', Mockery::on(function ($payload) use (&$journalPayloads) {
+                $journalPayloads[] = $payload;
+
+                return true;
+            }))
+            ->andReturn([
+                'ok' => true, 'status' => 200,
+                'body' => ['r' => ['id' => 700, 'number' => 'DBM-2602-0604']],
+                'message' => null,
+            ]);
+
+        $client->shouldReceive('get')->once()
+            ->with('/accurate/api/sales-receipt/list.do', Mockery::type('array'))
+            ->andReturn(['ok' => true, 'body' => ['d' => []], 'message' => null]);
+
+        $client->shouldReceive('post')->once()
+            ->with('/accurate/api/sales-receipt/save.do', Mockery::on(function ($payload) use (&$salesPayloads) {
+                $salesPayloads[] = $payload;
+
+                return true;
+            }))
+            ->andReturn([
+                'ok' => true, 'status' => 200,
+                'body' => ['d' => ['id' => 701, 'number' => 'DBM-2602-0604-A']],
+                'message' => null,
+            ]);
+
+        $this->app->instance(AccurateApiClient::class, $client);
+        $this->app->forgetInstance(PelunasanDbmService::class);
+
+        $results = app(PelunasanDbmService::class)->push([$receipt->id], false, null);
+
+        $this->assertCount(2, $results);
+        $this->assertSame('sent', $results[0]['status']);
+        $this->assertSame('sent', $results[1]['status']);
+
+        $receipt->refresh()->load('lines');
+        $this->assertSame(DbmReceipt::STATUS_SENT, $receipt->status);
+        $this->assertSame(DbmReceipt::CREATED_VIA_JOURNAL, $receipt->created_via);
+        $this->assertSame(700, $receipt->accurate_id);
+        $this->assertCount(0, $receipt->lines);
+
+        $child = DbmReceipt::with('lines')->where('parent_receipt_id', $receipt->id)->first();
+        $this->assertNotNull($child);
+        $this->assertSame('DBM-2602-0604-A', $child->sequence_no);
+        $this->assertSame(DbmReceipt::STATUS_SENT, $child->status);
+        $this->assertSame('2026-02-12', $child->payment_date->toDateString());
+        $this->assertSame('110294', $child->bank_account);
+        $this->assertSame(500000.0, (float) $child->cheque_amount);
+        $this->assertSame(['DMXB26020686'], $child->lines->pluck('ar_invoice_id')->all());
+
+        $this->assertCount(1, $journalPayloads);
+        $jp = $journalPayloads[0];
+        $this->assertSame('DBM-2602-0604', $jp['number']);
+        $this->assertSame('11/02/2026', $jp['transDate']);
+        $this->assertCount(2, $jp['detailJournalVoucher']);
+        $this->assertSame('110201', $jp['detailJournalVoucher'][0]['accountNo']);
+        $this->assertSame('DEBIT', $jp['detailJournalVoucher'][0]['amountType']);
+        $this->assertSame(500000.0, (float) $jp['detailJournalVoucher'][0]['amount']);
+        $this->assertSame('110294', $jp['detailJournalVoucher'][1]['accountNo']);
+        $this->assertSame('CREDIT', $jp['detailJournalVoucher'][1]['amountType']);
+        $this->assertSame(500000.0, (float) $jp['detailJournalVoucher'][1]['amount']);
+
+        $this->assertCount(1, $salesPayloads);
+        $sp = $salesPayloads[0];
+        $this->assertSame('DBM-2602-0604-A', $sp['number']);
+        $this->assertSame('12/02/2026', $sp['transDate']);
+        $this->assertSame('110294', $sp['bankNo']);
+        $this->assertSame(500000.0, (float) $sp['chequeAmount']);
+        $this->assertSame('DMXB26020686', $sp['detailInvoice'][0]['invoiceNo']);
+        $this->assertSame(500000.0, (float) $sp['detailInvoice'][0]['paymentAmount']);
+    }
+
+    public function test_semua_deferred_gagal_di_turunan_maka_jurnal_titipan_dan_turunan_direvert(): void
+    {
+        $receipt = $this->makeAllDeferredReceipt();
+
+        $client = Mockery::mock(AccurateApiClient::class);
+        $client->shouldReceive('configured')->andReturn(true);
+        $this->mockInvoiceMetaFor0604($client);
+
+        $client->shouldReceive('findByNumber')->twice()
+            ->with('journal-voucher', 'DBM-2602-0604')
+            ->andReturn(null, ['id' => 700, 'number' => 'DBM-2602-0604']);
+
+        $client->shouldReceive('post')->once()
+            ->with('/accurate/api/journal-voucher/save.do', Mockery::type('array'))
+            ->andReturn([
+                'ok' => true, 'status' => 200,
+                'body' => ['r' => ['id' => 700, 'number' => 'DBM-2602-0604']],
+                'message' => null,
+            ]);
+
+        $client->shouldReceive('get')->once()
+            ->with('/accurate/api/sales-receipt/list.do', Mockery::type('array'))
+            ->andReturn(['ok' => true, 'body' => ['d' => []], 'message' => null]);
+
+        $client->shouldReceive('post')->once()
+            ->with('/accurate/api/sales-receipt/save.do', Mockery::type('array'))
+            ->andReturn([
+                'ok' => false, 'status' => 400,
+                'body' => ['d' => ['Gagal membuat sales receipt']],
+                'message' => 'Gagal membuat sales receipt',
+            ]);
+
+        $client->shouldReceive('delete')->once()
+            ->with('journal-voucher', 700)
+            ->andReturn(['ok' => true, 'status' => 200, 'body' => [], 'message' => null]);
+        $client->shouldNotReceive('delete')->with('sales-receipt', Mockery::any());
+
+        $this->app->instance(AccurateApiClient::class, $client);
+        $this->app->forgetInstance(PelunasanDbmService::class);
+
+        $results = app(PelunasanDbmService::class)->push([$receipt->id], false, null);
+
+        $this->assertCount(1, $results);
+        $this->assertSame('failed', $results[0]['status']);
+        $this->assertStringContainsString('Semua transaksi terkait telah direvert', $results[0]['message']);
+
+        $receipt->refresh()->load('lines');
+        $this->assertSame(DbmReceipt::STATUS_FAILED, $receipt->status);
+        $this->assertSame(DbmReceipt::CREATED_VIA_RECEIPT, $receipt->created_via);
+        $this->assertNull($receipt->accurate_id);
+        $this->assertSame(['DMXB26020686'], $receipt->lines->pluck('ar_invoice_id')->all());
+        $this->assertDatabaseMissing('dbm_receipts', ['parent_receipt_id' => $receipt->id]);
+    }
 }

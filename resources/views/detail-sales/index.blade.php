@@ -2055,9 +2055,16 @@
                             }
 
                             var label = v.no || '-';
+                            if ((v.count || 1) > 1) label += ' (+' + ((v.count || 1) - 1) + ')';
                             var title = (v.status === 'sent' ? 'Terkirim ke Accurate' : 'Siap dikirim')
-                                + (v.amount ? ' · ' + formatRp(v.amount) : '');
-                            return '<span title="' + escapeHtml(title) + '" class="inline-flex items-center rounded-full bg-success/10 px-2 py-0.5 text-xs font-semibold text-success ring-1 ring-success/30">'
+                                + (v.all_no && v.all_no.length > 1 ? ' · ' + v.all_no.join(' + ') : '')
+                                + (v.amount ? ' · Dibayar ' + formatRp(v.amount) : '')
+                                + (v.invoice_amount ? ' dari ' + formatRp(v.invoice_amount) : '')
+                                + (v.partial ? ' (sebagian)' : '');
+                            var cls = v.partial
+                                ? 'bg-warning/10 text-warning ring-warning/30'
+                                : 'bg-success/10 text-success ring-success/30';
+                            return '<span title="' + escapeHtml(title) + '" class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ' + cls + '">'
                                 + escapeHtml(label) + '</span>';
                         } },
                     { data: 'customer_code', className: 'px-2 py-1.5 text-foreground',
