@@ -865,6 +865,65 @@ class PelunasanDbmService
     }
 
     /**
+     * Baca tahun-bulan dari nomor invoice (prefix DMXB/DMXS/SDMXS/SDMXB + YYMM).
+     *
+     * @return array{year:int,month:int,kind:string}|null
+     */
+    private function parseInvoiceNumber(?string $invoiceNo): ?array
+    {
+        $no = strtoupper(trim((string) $invoiceNo));
+        if (! preg_match('/^(SDMXS|SDMXB|SDMX|DMXS|DMXB)(\d{2})(\d{2})/', $no, $matches)) {
+            return null;
+        }
+
+        $year = 2000 + (int) $matches[2];
+        $month = (int) $matches[3];
+        if ($month < 1 || $month > 12) {
+            return null;
+        }
+
+        return [
+            'year' => $year,
+            'month' => $month,
+            'kind' => $year <= 2025 ? 'journal' : 'receipt',
+        ];
+    }
+
+    /** 'journal' untuk tahun <= 2025, 'receipt' untuk 2026+. */
+    private function invoiceKind(?string $invoiceNo): string
+    {
+        // Nomor di luar pola yang dikenal dianggap invoice lama -> jurnal.
+        return $this->parseInvoiceNumber($invoiceNo)['kind'] ?? 'journal';
+    }
+
+    /**
+     * Pisahkan baris receipt menjadi kelompok jurnal (<=2025) dan sales receipt (2026+).
+     *
+     * @return array{
+     *   journal:\Illuminate\Support\Collection<int,DbmReceiptLine>,
+     *   receipt:\Illuminate\Support\Collection<int,DbmReceiptLine>,
+     *   mixed:bool
+     * }
+     */
+    private function partitionInvoiceLines(DbmReceipt $receipt): array
+    {
+        $receipt->loadMissing('lines');
+
+        $journal = $receipt->lines
+            ->filter(fn (DbmReceiptLine $line) => $this->invoiceKind($line->ar_invoice_id) === 'journal')
+            ->values();
+        $receiptLines = $receipt->lines
+            ->filter(fn (DbmReceiptLine $line) => $this->invoiceKind($line->ar_invoice_id) === 'receipt')
+            ->values();
+
+        return [
+            'journal' => $journal,
+            'receipt' => $receiptLines,
+            'mixed' => $journal->isNotEmpty() && $receiptLines->isNotEmpty(),
+        ];
+    }
+
+    /**
      * Rencana jurnal umum pelunasan untuk DBM yang invoice-nya tidak ada di
      * Accurate Online (tanpa menulis apa pun ke Accurate/DB).
      *
@@ -875,10 +934,22 @@ class PelunasanDbmService
      */
     public function journalPlan(DbmReceipt $receipt, bool $checkAccurate = true): array
     {
-        $receipt->loadMissing('lines');
+        $receipt->load('lines');
 
         $issues = [];
         $warnings = [];
+
+        $partition = $this->partitionInvoiceLines($receipt);
+        $isMixed = $partition['mixed'];
+        $planLines = $isMixed ? $partition['journal']->values() : $receipt->lines;
+        $receiptKindLines = $partition['receipt']->values();
+        $receiptKindInvoices = $receiptKindLines
+            ->pluck('ar_invoice_id')
+            ->map(fn ($no) => (string) $no)
+            ->filter(fn ($no) => $no !== '')
+            ->unique()
+            ->values()
+            ->all();
 
         if (! $this->rules->isDbm($receipt->sequence_no)) {
             $issues[] = 'Nomor bukan DBM (uang masuk) — tidak bisa dibuat jurnal pelunasan.';
@@ -906,7 +977,7 @@ class PelunasanDbmService
             }
         }
 
-        $invoices = $receipt->lines
+        $invoices = $planLines
             ->groupBy(fn (DbmReceiptLine $line) => (string) $line->ar_invoice_id)
             ->map(fn ($lines) => [
                 'invoice' => (string) $lines->first()->ar_invoice_id,
@@ -917,17 +988,25 @@ class PelunasanDbmService
             ->all();
 
         $cashTotal = round((float) array_sum(array_column($invoices, 'cash')), 2);
-        $cheque = round((float) $receipt->cheque_amount, 2);
+        $cheque = $isMixed
+            ? round((float) $planLines->sum(fn (DbmReceiptLine $line) => (float) $line->payment_amount), 2)
+            : round((float) $receipt->cheque_amount, 2);
 
         if ($cheque + 0.005 < $cashTotal) {
             $issues[] = 'Nilai cheque lebih kecil dari total uang masuk invoice.';
         }
 
+        // Semua invoice 2026 wajib lewat sales-receipt (Kirim ke Accurate).
+        if (! $isMixed && $receiptKindLines->isNotEmpty()) {
+            foreach ($receiptKindInvoices as $no) {
+                $issues[] = 'Invoice ' . $no . ' (tahun 2026) wajib ada di Accurate — gunakan Kirim ke Accurate biasa.';
+            }
+        }
+
         if ($checkAccurate && $issues === []) {
             if (! $this->client->configured()) {
                 $issues[] = 'API Accurate belum dikonfigurasi.';
-            } else {
-                $numbers = array_column($invoices, 'invoice');
+            } elseif ($isMixed && $receiptKindInvoices !== []) {
                 $requests = array_map(fn ($no) => [
                     'path' => '/accurate/api/sales-invoice/list.do',
                     'query' => [
@@ -936,33 +1015,24 @@ class PelunasanDbmService
                         'sp.pageSize' => 2,
                         'fields' => 'id,number,statusName',
                     ],
-                ], $numbers);
+                ], $receiptKindInvoices);
 
-                $found = [];
+                $missing = [];
                 $apiError = false;
 
                 foreach ($this->client->getMany($requests, 4) as $i => $res) {
-                    $no = (string) ($numbers[$i] ?? '');
-                    if (! ($res['ok'] ?? false)) {
-                        usleep(220000);
-                        $res = $this->client->get('/accurate/api/sales-invoice/list.do', [
-                            'filter.number.op' => 'EQUAL',
-                            'filter.number.val' => $no,
-                            'sp.pageSize' => 2,
-                            'fields' => 'id,number,statusName',
-                        ]);
-                    }
+                    $no = (string) ($receiptKindInvoices[$i] ?? '');
                     if (! ($res['ok'] ?? false)) {
                         $apiError = true;
                         continue;
                     }
-                    if (is_array($res['body']['d'][0] ?? null)) {
-                        $found[] = $no;
+                    if (! is_array($res['body']['d'][0] ?? null)) {
+                        $missing[] = $no;
                     }
                 }
 
-                foreach ($found as $no) {
-                    $issues[] = 'Invoice ' . $no . ' masih ada di Accurate — gunakan Kirim ke Accurate biasa.';
+                foreach ($missing as $no) {
+                    $issues[] = 'Invoice ' . $no . ' (tahun 2026) belum ada di Accurate.';
                 }
                 if ($apiError) {
                     $issues[] = 'Gagal memeriksa invoice ke Accurate. Coba lagi.';
@@ -1051,7 +1121,7 @@ class PelunasanDbmService
                     . ' tidak ada di data lokal; diskon PPN tidak dihitung.';
             }
 
-            foreach ($receipt->lines as $line) {
+            foreach ($planLines as $line) {
                 if ((string) $line->ar_invoice_id !== $invoice['invoice']) {
                     continue;
                 }
@@ -1146,6 +1216,21 @@ class PelunasanDbmService
                 . ' vs kredit ' . number_format($creditTotal, 2, ',', '.'). ').';
         }
 
+        $splitInfo = null;
+        if ($isMixed) {
+            $splitInfo = [
+                'sequence_no' => $this->nextSplitSequence((string) $receipt->sequence_no),
+                'invoices' => $receiptKindInvoices,
+                'cash' => round((float) $receiptKindLines->sum(
+                    fn (DbmReceiptLine $line) => (float) $line->payment_amount
+                ), 2),
+                'lines' => $receiptKindLines->count(),
+            ];
+            $warnings[] = 'Invoice tahun 2026 (' . implode(', ', $receiptKindInvoices)
+                . ') akan dipisah ke receipt ' . $splitInfo['sequence_no']
+                . ' dan dikirim via Accurate.';
+        }
+
         return [
             'ok' => $issues === [],
             'issues' => array_values(array_unique($issues)),
@@ -1160,6 +1245,141 @@ class PelunasanDbmService
             'lines' => $lines,
             'totals' => ['debit' => $debitTotal, 'credit' => $creditTotal],
             'summary' => $summary,
+            'split' => $splitInfo,
+        ];
+    }
+
+    /**
+     * Receipt campuran (invoice 2025 + 2026): pecah baris 2026 ke receipt
+     * turunan, buat jurnal untuk baris 2025, lalu kirim receipt 2026 via
+     * Accurate. Jika salah satu gagal, keduanya direvert.
+     *
+     * @return array<string,mixed>
+     */
+    private function createMixedJournalAndReceipt(DbmReceipt $receipt, ?int $userId = null, ?array $previewPlan = null): array
+    {
+        $receipt->load('lines');
+        $originalCheque = round((float) $receipt->cheque_amount, 2);
+        $partition = $this->partitionInvoiceLines($receipt);
+        $childSeq = $this->nextSplitSequence((string) $receipt->sequence_no);
+
+        $salesLines = $partition['receipt'];
+        $salesCheque = round((float) $salesLines->sum(
+            fn (DbmReceiptLine $line) => (float) $line->payment_amount
+        ), 2);
+        $journalCheque = round((float) $partition['journal']->sum(
+            fn (DbmReceiptLine $line) => (float) $line->payment_amount
+        ), 2);
+
+        $child = DbmReceipt::create([
+            'upload_id' => $receipt->upload_id,
+            'parent_receipt_id' => $receipt->id,
+            'sequence_no' => $childSeq,
+            'transaction_id' => $receipt->transaction_id,
+            'branch' => $receipt->branch,
+            'payment_date' => $receipt->payment_date,
+            'bank_account' => $receipt->bank_account,
+            'cheque_no' => $receipt->cheque_no,
+            'cheque_date' => $receipt->cheque_date,
+            'cheque_amount' => $salesCheque,
+            'bill_to_id' => $receipt->bill_to_id,
+            'bill_to_id_ext' => $receipt->bill_to_id_ext,
+            'is_ppn' => $receipt->is_ppn,
+            'description' => $receipt->description,
+            'status' => DbmReceipt::STATUS_READY,
+        ]);
+
+        foreach ($salesLines as $line) {
+            $line->forceFill([
+                'receipt_id' => $child->id,
+                'ppn_discount' => 0,
+                'fee_amount' => 0,
+                'fee_account' => null,
+            ])->save();
+        }
+
+        $receipt->update(['cheque_amount' => $journalCheque]);
+        $receipt->load('lines');
+
+        $plan = $this->journalPlan($receipt, true);
+        if (! $plan['ok']) {
+            $message = implode(' ', $plan['issues']);
+            $this->rollbackSplitLocal($receipt, $message);
+            $receipt->update(['cheque_amount' => $originalCheque]);
+
+            return [
+                'ok' => false,
+                'id' => $receipt->id,
+                'sequence_no' => $receipt->sequence_no,
+                'message' => $message,
+                'plan' => $plan,
+            ];
+        }
+
+        $journalResult = $this->createReceiptJournal($receipt, $userId, $plan);
+        if (! ($journalResult['ok'] ?? false)) {
+            $failure = (string) ($journalResult['message'] ?? 'Gagal membuat jurnal.');
+            $this->rollbackSplitLocal($receipt, $failure);
+            $receipt->update(['cheque_amount' => $originalCheque]);
+
+            return [
+                'ok' => false,
+                'id' => $receipt->id,
+                'sequence_no' => $receipt->sequence_no,
+                'message' => $failure,
+                'plan' => $plan,
+            ];
+        }
+
+        $pushResults = $this->push([$child->id], false, $userId);
+        $childFailed = null;
+
+        foreach ($pushResults as $pushResult) {
+            $status = $pushResult['status'] ?? null;
+            if (! in_array($status, ['sent', 'skipped'], true)) {
+                $childFailed = (string) ($pushResult['message'] ?? ('status ' . $status));
+                break;
+            }
+        }
+
+        $childFresh = DbmReceipt::find($child->id);
+        if ($childFailed === null && $childFresh?->status !== DbmReceipt::STATUS_SENT) {
+            $childFailed = 'Receipt turunan ' . $childSeq . ' belum terkirim.';
+        }
+
+        if ($childFailed !== null) {
+            $failure = 'Receipt ' . $childSeq . ' gagal: ' . $childFailed;
+            $rollbackErrors = $this->rollbackSplitPair($receipt, $failure);
+            $receipt->update(['cheque_amount' => $originalCheque]);
+            $message = $rollbackErrors === []
+                ? $failure . ' Semua transaksi terkait telah direvert.'
+                : $failure . ' Rollback gagal: ' . implode('; ', $rollbackErrors);
+
+            return [
+                'ok' => false,
+                'id' => $receipt->id,
+                'sequence_no' => $receipt->sequence_no,
+                'message' => $message,
+                'plan' => $plan,
+            ];
+        }
+
+        $fresh = $receipt->fresh();
+
+        return [
+            'ok' => true,
+            'status' => 'sent',
+            'id' => $receipt->id,
+            'sequence_no' => $receipt->sequence_no,
+            'accurate_id' => $fresh?->accurate_id,
+            'accurate_number' => $fresh?->accurate_number ?: $receipt->sequence_no,
+            'message' => 'Jurnal ' . $receipt->sequence_no . ' dibuat dan invoice 2026 dikirim via ' . $childSeq . '.',
+            'lines' => $plan['lines'],
+            'totals' => $plan['totals'],
+            'split' => [
+                'sequence_no' => $childSeq,
+                'results' => $pushResults,
+            ],
         ];
     }
 
@@ -1180,6 +1400,11 @@ class PelunasanDbmService
                 'message' => implode(' ', $plan['issues']),
                 'plan' => $plan,
             ];
+        }
+
+        $receipt->load('lines');
+        if ($this->partitionInvoiceLines($receipt)['mixed']) {
+            return $this->createMixedJournalAndReceipt($receipt, $userId, $plan);
         }
 
         $number = (string) $receipt->sequence_no;
