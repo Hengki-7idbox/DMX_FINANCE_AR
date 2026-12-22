@@ -8,13 +8,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class DbmReceiptLine extends Model
 {
     protected $fillable = [
-        'receipt_id', 'ar_invoice_id', 'payment_amount',
+        'receipt_id', 'ar_invoice_id', 'invoice_date', 'payment_amount',
         'disctaken_amount', 'disc_account', 'xml_discount_lines',
         'invoice_total', 'invoice_dpp', 'invoice_ppn',
         'ppn_discount', 'fee_amount', 'fee_account',
     ];
 
     protected $casts = [
+        'invoice_date' => 'date',
         'payment_amount' => 'decimal:2',
         'disctaken_amount' => 'decimal:2',
         'xml_discount_lines' => 'array',

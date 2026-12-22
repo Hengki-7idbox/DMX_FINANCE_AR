@@ -432,7 +432,9 @@ class PelunasanDbmService
         $detail = [];
         $branch = $receipt->branch ?? 'JKT';
         $discAccount = $this->rules->mapDiscountAccount($this->rules->discAccount(), $branch);
-        $bankNo = $this->rules->bankAccount($receipt->bank_account, $branch);
+        $bankNo = $receipt->parent_receipt_id !== null
+            ? $this->rules->titipanAccount()
+            : $this->rules->bankAccount($receipt->bank_account, $branch);
 
         foreach ($receipt->lines as $line) {
             $discounts = [];
@@ -1139,174 +1141,505 @@ class PelunasanDbmService
         $results = [];
 
         foreach ($receipts as $receipt) {
-            $base = [
-                'id' => $receipt->id,
-                'sequence_no' => $receipt->sequence_no,
-                'customer_no' => $receipt->bill_to_id_ext,
-                'amount' => (float) $receipt->cheque_amount,
-                'payment_date' => $this->apiDate($receipt->payment_date),
-            ];
-
+            // Receipt asli yang sudah terkirim tetap bisa memicu turunan yang
+            // belum terkirim (mis. percobaan sebelumnya gagal di tengah jalan).
             if ($receipt->status === DbmReceipt::STATUS_SENT) {
-                $results[] = $base + [
+                $pendingChildren = $this->pendingChildren($receipt);
+                if ($pendingChildren->isEmpty()) {
+                    $results[] = $this->pushResultBase($receipt) + [
+                        'status' => 'skipped',
+                        'message' => 'Sudah terkirim (' . ($receipt->accurate_number ?: $receipt->sequence_no) . ').',
+                    ];
+                    continue;
+                }
+
+                foreach ($pendingChildren as $child) {
+                    $results[] = $this->pushSingle($child, $dryRun, $userId);
+                }
+                continue;
+            }
+
+            // Tanggal invoice diambil dari Accurate Online; bila gagal, fallback
+            // ke data lokal detail_sales. Invoice yang tanggalnya setelah tanggal
+            // pembayaran dipisah ke receipt turunan yang dibayar lewat titipan.
+            $this->syncInvoiceMeta($receipt);
+            $this->fillInvoiceDatesFromLocal($receipt);
+            $this->splitDeferredInvoices($receipt);
+
+            $originalIndex = count($results);
+            $result = $this->pushSingle($receipt, $dryRun, $userId);
+            $results[] = $result;
+
+            $originalSent = $result['status'] === 'sent'
+                || (! $dryRun && DbmReceipt::whereKey($receipt->id)->value('status') === DbmReceipt::STATUS_SENT);
+
+            if ($originalSent || ($dryRun && $result['status'] === 'ready')) {
+                $pendingChildren = $this->pendingChildren($receipt);
+                $childSeqs = [];
+
+                foreach ($pendingChildren as $child) {
+                    $childResult = $this->pushSingle($child, $dryRun, $userId);
+                    $results[] = $childResult;
+                    if (isset($childResult['sequence_no'])) {
+                        $childSeqs[] = $childResult['sequence_no'];
+                    }
+                }
+
+                if (! $dryRun && $childSeqs !== []) {
+                    $results[$originalIndex]['message'] = trim(
+                        (string) ($results[$originalIndex]['message'] ?? '')
+                        . ' Dipecah ke titipan customer: ' . implode(', ', $childSeqs) . '.'
+                    );
+                }
+            }
+        }
+
+        return $results;
+    }
+
+    /** @return array<string,mixed> */
+    private function pushResultBase(DbmReceipt $receipt): array
+    {
+        return [
+            'id' => $receipt->id,
+            'sequence_no' => $receipt->sequence_no,
+            'customer_no' => $receipt->bill_to_id_ext,
+            'amount' => (float) $receipt->cheque_amount,
+            'payment_date' => $this->apiDate($receipt->payment_date),
+        ];
+    }
+
+    /**
+     * Receipt turunan (hasil pemecahan) yang belum terkirim.
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int,DbmReceipt>
+     */
+    private function pendingChildren(DbmReceipt $receipt)
+    {
+        return DbmReceipt::with('lines')
+            ->where('parent_receipt_id', $receipt->id)
+            ->whereIn('status', [
+                DbmReceipt::STATUS_DRAFT,
+                DbmReceipt::STATUS_READY,
+                DbmReceipt::STATUS_FAILED,
+            ])
+            ->orderBy('payment_date')
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * Kirim satu receipt tanpa memecah barisnya.
+     *
+     * @return array<string,mixed>
+     */
+    private function pushSingle(DbmReceipt $receipt, bool $dryRun, ?int $userId = null): array
+    {
+        $base = $this->pushResultBase($receipt);
+
+        if ($receipt->status === DbmReceipt::STATUS_SENT) {
+            return $base + [
+                'status' => 'skipped',
+                'message' => 'Sudah terkirim (' . ($receipt->accurate_number ?: $receipt->sequence_no) . ').',
+            ];
+        }
+
+        // Receipt turunan (titipan customer) baru boleh dikirim setelah
+        // receipt induknya terkirim, supaya saldo titipan sudah terbentuk.
+        if (! $dryRun && $receipt->parent_receipt_id !== null) {
+            $parentStatus = DbmReceipt::whereKey($receipt->parent_receipt_id)->value('status');
+            if ($parentStatus !== DbmReceipt::STATUS_SENT) {
+                $message = 'Receipt induk belum terkirim — receipt titipan menunggu.';
+                $receipt->update(['status' => DbmReceipt::STATUS_READY, 'message' => $message]);
+
+                return $base + ['status' => 'skipped', 'message' => $message];
+            }
+        }
+
+        // Status reverted tetap boleh dikirim ulang: receipt-nya sudah
+        // dihapus dari Accurate, jadi nomor tersebut bebas dipakai lagi.
+
+        $validation = $this->validate($receipt);
+        if ($validation['issues'] !== []) {
+            $message = implode(' ', $validation['issues']);
+            if (! $dryRun) {
+                $receipt->update(['status' => DbmReceipt::STATUS_FAILED, 'message' => $message]);
+            }
+
+            return $base + ['status' => 'failed', 'message' => $message];
+        }
+
+        $existing = $this->findReceipt((string) $receipt->sequence_no);
+        $updateId = null;
+        $note = null;
+
+        if ($existing !== null) {
+            $sameAmount = abs((float) ($existing['chequeAmount'] ?? 0) - (float) $receipt->cheque_amount) < 0.01;
+            if ($sameAmount) {
+                if (! $dryRun) {
+                    $receipt->update([
+                        'status' => DbmReceipt::STATUS_SENT,
+                        'accurate_id' => $existing['id'] ?? null,
+                        'accurate_number' => $existing['number'] ?? $receipt->sequence_no,
+                        'sent_at' => now(),
+                        'message' => 'Ditemukan sudah ada di Accurate.',
+                    ]);
+                }
+
+                return $base + [
                     'status' => 'skipped',
-                    'message' => 'Sudah terkirim (' . ($receipt->accurate_number ?: $receipt->sequence_no) . ').',
+                    'message' => 'Nomor sudah ada di Accurate dengan nilai sama.',
                 ];
-                continue;
             }
 
-            // Status reverted tetap boleh dikirim ulang: receipt-nya sudah
-            // dihapus dari Accurate, jadi nomor tersebut bebas dipakai lagi.
+            $existingDate = $this->parseApiDate($existing['transDate'] ?? null);
+            $incomingDate = $receipt->payment_date;
+            $incomingNewer = $incomingDate !== null
+                && ($existingDate === null || $incomingDate->greaterThanOrEqualTo($existingDate));
 
-            $validation = $this->validate($receipt);
-            if ($validation['issues'] !== []) {
-                $message = implode(' ', $validation['issues']);
+            if (! $incomingNewer) {
                 if (! $dryRun) {
+                    $receipt->update([
+                        'status' => DbmReceipt::STATUS_SKIPPED,
+                        'message' => 'Accurate lebih baru: ' . ($existing['transDate'] ?? '-'),
+                    ]);
+                }
+
+                return $base + [
+                    'status' => 'skipped',
+                    'message' => 'Data di Accurate lebih baru (' . ($existing['transDate'] ?? '-') . ') — kiriman dilewati.',
+                ];
+            }
+
+            if (! $dryRun) {
+                // Data terbaru menang: hapus receipt lama lalu buat ulang.
+                $deleted = $this->client->delete('sales-receipt', (int) $existing['id']);
+                if (! ($deleted['ok'] ?? false)) {
+                    $message = 'Gagal menghapus receipt lama: ' . ($deleted['message'] ?? 'unknown');
                     $receipt->update(['status' => DbmReceipt::STATUS_FAILED, 'message' => $message]);
-                }
-                $results[] = $base + ['status' => 'failed', 'message' => $message];
-                continue;
-            }
 
-            $existing = $this->findReceipt((string) $receipt->sequence_no);
-            $updateId = null;
-            $note = null;
-
-            if ($existing !== null) {
-                $sameAmount = abs((float) ($existing['chequeAmount'] ?? 0) - (float) $receipt->cheque_amount) < 0.01;
-                if ($sameAmount) {
-                    $results[] = $base + [
-                        'status' => 'skipped',
-                        'message' => 'Nomor sudah ada di Accurate dengan nilai sama.',
-                    ];
-                    if (! $dryRun) {
-                        $receipt->update([
-                            'status' => DbmReceipt::STATUS_SENT,
-                            'accurate_id' => $existing['id'] ?? null,
-                            'accurate_number' => $existing['number'] ?? $receipt->sequence_no,
-                            'sent_at' => now(),
-                            'message' => 'Ditemukan sudah ada di Accurate.',
-                        ]);
-                    }
-                    continue;
-                }
-
-                $existingDate = $this->parseApiDate($existing['transDate'] ?? null);
-                $incomingDate = $receipt->payment_date;
-                $incomingNewer = $incomingDate !== null
-                    && ($existingDate === null || $incomingDate->greaterThanOrEqualTo($existingDate));
-
-                if (! $incomingNewer) {
-                    $results[] = $base + [
-                        'status' => 'skipped',
-                        'message' => 'Data di Accurate lebih baru (' . ($existing['transDate'] ?? '-') . ') — kiriman dilewati.',
-                    ];
-                    if (! $dryRun) {
-                        $receipt->update([
-                            'status' => DbmReceipt::STATUS_SKIPPED,
-                            'message' => 'Accurate lebih baru: ' . ($existing['transDate'] ?? '-'),
-                        ]);
-                    }
-                    continue;
-                }
-
-                if (! $dryRun) {
-                    // Data terbaru menang: hapus receipt lama lalu buat ulang.
-                    $deleted = $this->client->delete('sales-receipt', (int) $existing['id']);
-                    if (! ($deleted['ok'] ?? false)) {
-                        $message = 'Gagal menghapus receipt lama: ' . ($deleted['message'] ?? 'unknown');
-                        $receipt->update(['status' => DbmReceipt::STATUS_FAILED, 'message' => $message]);
-                        $results[] = $base + ['status' => 'failed', 'message' => $message];
-                        continue;
-                    }
-                }
-                $note = 'Data lama di Accurate diganti data terbaru.';
-            }
-
-            $payload = $this->payload($receipt, $updateId);
-
-            $lineInfo = $receipt->lines->map(fn (DbmReceiptLine $line) => [
-                'invoice' => (string) $line->ar_invoice_id,
-                'cash' => (float) $line->payment_amount,
-                'xml_discount' => $line->xmlDiscountTotal(),
-                'ppn_discount' => (float) $line->ppn_discount,
-                'fee' => (float) $line->fee_amount,
-                'fee_account' => $line->fee_account,
-                'payment_amount' => $line->apiPaymentAmount(),
-                'invoice_total' => $line->invoice_total !== null ? (float) $line->invoice_total : null,
-            ])->values()->all();
-
-            if ($dryRun) {
-                $results[] = $base + [
-                    'status' => 'ready',
-                    'message' => $note,
-                    'payload' => $payload,
-                    'lines' => $lineInfo,
-                    'overpay' => $this->overpayPlan($receipt),
-                    'warnings' => $validation['warnings'],
-                ];
-                continue;
-            }
-
-            $response = $this->client->post('/accurate/api/sales-receipt/save.do', $payload);
-            usleep(130000); // <= 8 request/detik
-
-            if (! ($response['ok'] ?? false)) {
-                $message = $response['message'] ?? 'Gagal menyimpan ke Accurate.';
-                $receipt->update([
-                    'status' => DbmReceipt::STATUS_FAILED,
-                    'message' => $message,
-                    'request_json' => json_encode($payload),
-                    'response_json' => $this->responseLog($response['body'] ?? [], true),
-                ]);
-                $results[] = $base + ['status' => 'failed', 'message' => $message, 'lines' => $lineInfo];
-                continue;
-            }
-
-            // save.do hanya mengembalikan pesan, bukan objek ber-ID.
-            $saved = is_array($response['body']['d'] ?? null) ? $response['body']['d'] : [];
-            $accurateId = $saved['id'] ?? null;
-            $accurateNumber = $saved['number'] ?? null;
-
-            if ($accurateId === null) {
-                $found = $this->findReceipt((string) $receipt->sequence_no);
-                $accurateId = $found['id'] ?? null;
-                $accurateNumber = $found['number'] ?? null;
-            }
-
-            // Selisih lebih bayar (cheque > uang masuk) direklasifikasi lewat jurnal.
-            $overpay = $this->overpayPlan($receipt);
-            $journal = null;
-            if ($overpay !== null) {
-                $journal = $this->createOverpayJournal($receipt);
-                if (! ($journal['ok'] ?? false)) {
-                    $note = trim((string) $note . ' Jurnal selisih gagal: ' . ($journal['message'] ?? 'unknown'));
+                    return $base + ['status' => 'failed', 'message' => $message];
                 }
             }
+            $note = 'Data lama di Accurate diganti data terbaru.';
+        }
 
-            $receipt->update([
-                'status' => DbmReceipt::STATUS_SENT,
-                'accurate_id' => $accurateId,
-                'accurate_number' => $accurateNumber ?: $receipt->sequence_no,
-                'sent_at' => now(),
-                'request_json' => json_encode($payload),
-                'response_json' => $this->responseLog($response['body'] ?? []),
+        $payload = $this->payload($receipt, $updateId);
+
+        $lineInfo = $receipt->lines->map(fn (DbmReceiptLine $line) => [
+            'invoice' => (string) $line->ar_invoice_id,
+            'cash' => (float) $line->payment_amount,
+            'xml_discount' => $line->xmlDiscountTotal(),
+            'ppn_discount' => (float) $line->ppn_discount,
+            'fee' => (float) $line->fee_amount,
+            'fee_account' => $line->fee_account,
+            'payment_amount' => $line->apiPaymentAmount(),
+            'invoice_total' => $line->invoice_total !== null ? (float) $line->invoice_total : null,
+        ])->values()->all();
+
+        if ($dryRun) {
+            return $base + [
+                'status' => 'ready',
                 'message' => $note,
-            ]);
-
-            $results[] = $base + [
-                'status' => 'sent',
-                'message' => $note,
-                'accurate_id' => $accurateId,
-                'accurate_number' => $accurateNumber ?: $receipt->sequence_no,
+                'payload' => $payload,
                 'lines' => $lineInfo,
-                'overpay' => $overpay,
-                'journal' => $journal,
+                'overpay' => $this->overpayPlan($receipt),
                 'warnings' => $validation['warnings'],
             ];
         }
 
-        return $results;
+        $response = $this->client->post('/accurate/api/sales-receipt/save.do', $payload);
+        usleep(130000); // <= 8 request/detik
+
+        if (! ($response['ok'] ?? false)) {
+            $message = $response['message'] ?? 'Gagal menyimpan ke Accurate.';
+            $receipt->update([
+                'status' => DbmReceipt::STATUS_FAILED,
+                'message' => $message,
+                'request_json' => json_encode($payload),
+                'response_json' => $this->responseLog($response['body'] ?? [], true),
+            ]);
+
+            return $base + ['status' => 'failed', 'message' => $message, 'lines' => $lineInfo];
+        }
+
+        // save.do hanya mengembalikan pesan, bukan objek ber-ID.
+        $saved = is_array($response['body']['d'] ?? null) ? $response['body']['d'] : [];
+        $accurateId = $saved['id'] ?? null;
+        $accurateNumber = $saved['number'] ?? null;
+
+        if ($accurateId === null) {
+            $found = $this->findReceipt((string) $receipt->sequence_no);
+            $accurateId = $found['id'] ?? null;
+            $accurateNumber = $found['number'] ?? null;
+        }
+
+        // Selisih lebih bayar (cheque > uang masuk) direklasifikasi lewat jurnal.
+        $overpay = $this->overpayPlan($receipt);
+        $journal = null;
+        if ($overpay !== null) {
+            $journal = $this->createOverpayJournal($receipt);
+            if (! ($journal['ok'] ?? false)) {
+                $note = trim((string) $note . ' Jurnal selisih gagal: ' . ($journal['message'] ?? 'unknown'));
+            }
+        }
+
+        $receipt->update([
+            'status' => DbmReceipt::STATUS_SENT,
+            'accurate_id' => $accurateId,
+            'accurate_number' => $accurateNumber ?: $receipt->sequence_no,
+            'sent_at' => now(),
+            'request_json' => json_encode($payload),
+            'response_json' => $this->responseLog($response['body'] ?? []),
+            'message' => $note,
+        ]);
+
+        return $base + [
+            'status' => 'sent',
+            'message' => $note,
+            'accurate_id' => $accurateId,
+            'accurate_number' => $accurateNumber ?: $receipt->sequence_no,
+            'lines' => $lineInfo,
+            'overpay' => $overpay,
+            'journal' => $journal,
+            'warnings' => $validation['warnings'],
+        ];
+    }
+
+    /**
+     * Ambil tanggal transaksi + total/DPP/PPN invoice dari Accurate Online
+     * untuk baris yang belum lengkap. Tidak mengubah ensureInvoiceData() agar
+     * alur lama tetap stabil.
+     */
+    private function syncInvoiceMeta(DbmReceipt $receipt): void
+    {
+        $receipt->loadMissing('lines');
+
+        $lines = $receipt->lines
+            ->filter(fn (DbmReceiptLine $line) => $line->invoice_date === null || $line->invoice_total === null)
+            ->values();
+
+        if ($lines->isEmpty()) {
+            return;
+        }
+
+        $numbers = $lines
+            ->pluck('ar_invoice_id')
+            ->map(fn ($no) => (string) $no)
+            ->filter(fn ($no) => $no !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        $rows = [];
+
+        if ($numbers !== [] && $this->client->configured()) {
+            $requests = array_map(fn ($no) => [
+                'path' => '/accurate/api/sales-invoice/list.do',
+                'query' => [
+                    'filter.number.op' => 'EQUAL',
+                    'filter.number.val' => $no,
+                    'sp.pageSize' => 2,
+                    'fields' => 'id,number,transDate,totalAmount,dppAmount,tax1Amount,statusName',
+                ],
+            ], $numbers);
+
+            $retry = [];
+            foreach ($this->client->getMany($requests, 4) as $i => $res) {
+                $no = (string) ($numbers[$i] ?? '');
+                $row = ($res['ok'] ?? false) ? ($res['body']['d'][0] ?? null) : null;
+                if (is_array($row)) {
+                    $rows[$no] = $row;
+                } else {
+                    $retry[] = $no;
+                }
+            }
+
+            foreach ($retry as $no) {
+                usleep(220000);
+                $res = $this->client->get('/accurate/api/sales-invoice/list.do', [
+                    'filter.number.op' => 'EQUAL',
+                    'filter.number.val' => $no,
+                    'sp.pageSize' => 2,
+                    'fields' => 'id,number,transDate,totalAmount,dppAmount,tax1Amount,statusName',
+                ]);
+                $row = ($res['ok'] ?? false) ? ($res['body']['d'][0] ?? null) : null;
+                if (is_array($row)) {
+                    $rows[$no] = $row;
+                }
+            }
+        }
+
+        foreach ($lines as $line) {
+            $no = (string) $line->ar_invoice_id;
+            $row = $rows[$no] ?? null;
+
+            if (! is_array($row)) {
+                continue;
+            }
+
+            $updates = [];
+
+            if (array_key_exists('totalAmount', $row)) {
+                $updates['invoice_total'] = (float) $row['totalAmount'];
+            }
+            if (array_key_exists('dppAmount', $row)) {
+                $updates['invoice_dpp'] = (float) $row['dppAmount'];
+            }
+            if (array_key_exists('tax1Amount', $row)) {
+                $updates['invoice_ppn'] = (float) $row['tax1Amount'];
+            }
+
+            $invoiceDate = $this->parseApiDate($row['transDate'] ?? null);
+            if ($invoiceDate !== null) {
+                $updates['invoice_date'] = $invoiceDate->toDateString();
+            }
+
+            if ($updates !== []) {
+                $line->forceFill($updates)->save();
+            }
+        }
+    }
+
+    /**
+     * Fallback tanggal invoice dari data lokal bila Accurate tidak memberi tanggal.
+     */
+    private function fillInvoiceDatesFromLocal(DbmReceipt $receipt): void
+    {
+        $receipt->loadMissing('lines');
+
+        $missing = $receipt->lines
+            ->filter(fn (DbmReceiptLine $line) => $line->invoice_date === null)
+            ->pluck('ar_invoice_id')
+            ->map(fn ($no) => (string) $no)
+            ->filter(fn ($no) => $no !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($missing === []) {
+            return;
+        }
+
+        $localDates = [];
+        $details = DB::table('detail_sales')
+            ->whereIn('doc_number', $missing)
+            ->whereNotNull('transaction_date')
+            ->orderByRaw("CASE WHEN source_type = 'external' THEN 0 ELSE 1 END")
+            ->get(['doc_number', 'transaction_date']);
+
+        foreach ($details as $detail) {
+            $no = (string) $detail->doc_number;
+            if (! isset($localDates[$no])) {
+                try {
+                    $localDates[$no] = Carbon::parse((string) $detail->transaction_date)->toDateString();
+                } catch (\Throwable) {
+                    // abaikan baris dengan tanggal lokal yang tidak valid
+                }
+            }
+        }
+
+        foreach ($receipt->lines as $line) {
+            $no = (string) $line->ar_invoice_id;
+            if ($line->invoice_date === null && isset($localDates[$no])) {
+                $line->forceFill(['invoice_date' => $localDates[$no]])->save();
+            }
+        }
+    }
+
+    /**
+     * Pisahkan baris invoice yang tanggalnya setelah tanggal pembayaran ke
+     * receipt turunan bertanggal invoice, dibayar lewat akun titipan customer.
+     *
+     * @return array<int,DbmReceipt>
+     */
+    private function splitDeferredInvoices(DbmReceipt $receipt): array
+    {
+        $receipt->loadMissing('lines');
+        $paymentDate = $receipt->payment_date !== null
+            ? Carbon::parse($receipt->payment_date)->startOfDay()
+            : null;
+
+        if ($paymentDate === null) {
+            return [];
+        }
+
+        $deferred = $receipt->lines->filter(function (DbmReceiptLine $line) use ($paymentDate) {
+            if ($line->invoice_date === null) {
+                return false;
+            }
+
+            return Carbon::parse($line->invoice_date)->startOfDay()->greaterThan($paymentDate);
+        });
+
+        if ($deferred->isEmpty()) {
+            return [];
+        }
+
+        $children = [];
+        $groups = $deferred->groupBy(
+            fn (DbmReceiptLine $line) => Carbon::parse($line->invoice_date)->toDateString()
+        );
+
+        foreach ($groups as $dateStr => $groupLines) {
+            $sequence = $this->nextSplitSequence((string) $receipt->sequence_no);
+            $cheque = round((float) $groupLines->sum(fn (DbmReceiptLine $line) => (float) $line->payment_amount), 2);
+
+            $child = DbmReceipt::create([
+                'upload_id' => $receipt->upload_id,
+                'parent_receipt_id' => $receipt->id,
+                'sequence_no' => $sequence,
+                'transaction_id' => $receipt->transaction_id,
+                'branch' => $receipt->branch,
+                'payment_date' => $dateStr,
+                'bank_account' => $this->rules->titipanAccount(),
+                'cheque_no' => null,
+                'cheque_date' => $dateStr,
+                'cheque_amount' => $cheque,
+                'bill_to_id' => $receipt->bill_to_id,
+                'bill_to_id_ext' => $receipt->bill_to_id_ext,
+                'is_ppn' => $receipt->is_ppn,
+                'description' => 'Pelunasan dari titipan customer - ' . $receipt->sequence_no,
+                'status' => DbmReceipt::STATUS_READY,
+            ]);
+
+            foreach ($groupLines as $line) {
+                $line->forceFill([
+                    'receipt_id' => $child->id,
+                    'ppn_discount' => 0,
+                    'fee_amount' => 0,
+                    'fee_account' => null,
+                ])->save();
+            }
+
+            $children[] = $child->fresh('lines');
+        }
+
+        $receipt->load('lines');
+
+        return $children;
+    }
+
+    /**
+     * Nomor receipt turunan unik: BASE-A, BASE-B, ...
+     */
+    private function nextSplitSequence(string $base): string
+    {
+        for ($i = 0; $i < 26; $i++) {
+            $candidate = $base . '-' . chr(65 + $i);
+            if (! DbmReceipt::where('sequence_no', $candidate)->exists()) {
+                return $candidate;
+            }
+        }
+
+        for ($i = 1; $i <= 99; $i++) {
+            $candidate = $base . '-A' . $i;
+            if (! DbmReceipt::where('sequence_no', $candidate)->exists()) {
+                return $candidate;
+            }
+        }
+
+        return $base . '-' . uniqid();
     }
 
     /**

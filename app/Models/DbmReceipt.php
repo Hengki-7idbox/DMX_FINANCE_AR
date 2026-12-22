@@ -19,7 +19,7 @@ class DbmReceipt extends Model
     public const CREATED_VIA_JOURNAL = 'journal';
 
     protected $fillable = [
-        'upload_id', 'sequence_no', 'transaction_id', 'branch', 'payment_date',
+        'upload_id', 'parent_receipt_id', 'sequence_no', 'transaction_id', 'branch', 'payment_date',
         'bank_account', 'cheque_no', 'cheque_date', 'cheque_amount',
         'bill_to_id', 'bill_to_id_ext', 'is_ppn', 'ar_overpay', 'overpay_used',
         'description', 'status', 'created_via', 'accurate_id', 'accurate_number', 'message',
@@ -28,6 +28,7 @@ class DbmReceipt extends Model
     ];
 
     protected $casts = [
+        'parent_receipt_id' => 'integer',
         'payment_date' => 'date',
         'cheque_date' => 'date',
         'cheque_amount' => 'decimal:2',

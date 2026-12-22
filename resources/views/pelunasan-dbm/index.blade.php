@@ -440,6 +440,14 @@
                                 </td>
                                 <td class="px-2 py-2 max-w-[22rem] text-xs text-muted-foreground">
                                     <div>{{ $r->message }}</div>
+                                    @if(in_array($r->status, ['ready', 'failed', 'reverted'], true))
+                                        <button type="button"
+                                                class="btn-push-row mt-1 inline-flex items-center rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent"
+                                                data-id="{{ $r->id }}"
+                                                data-number="{{ $r->sequence_no }}">
+                                            Kirim
+                                        </button>
+                                    @endif
                                     @if(in_array($r->status, ['failed', 'reverted'], true))
                                         <button type="button"
                                                 class="btn-journal mt-1 inline-flex items-center rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent"
@@ -779,6 +787,25 @@
                         title: 'Mengirim ke Accurate Online…',
                         doneTitle: 'Hasil Pengiriman',
                         runningText: function (a, b, t) { return 'Mengirim ' + a + '–' + b + ' dari ' + t + ' receipt…'; }
+                    });
+                });
+
+                document.querySelectorAll('.btn-push-row').forEach(function (btn) {
+                    btn.addEventListener('click', function () {
+                        if (busy) return;
+                        var id = parseInt(btn.dataset.id, 10);
+                        var number = btn.dataset.number || ('#' + id);
+                        if (!confirm('Kirim ' + number + ' ke Accurate Online sekarang?')) return;
+                        shouldReload = true;
+                        runChunks({
+                            ids: [id],
+                            url: PUSH_URL,
+                            payload: { dry_run: false },
+                            dryRun: false,
+                            title: 'Mengirim ke Accurate Online…',
+                            doneTitle: 'Hasil Pengiriman',
+                            runningText: function () { return 'Mengirim ' + number + '…'; }
+                        });
                     });
                 });
 
