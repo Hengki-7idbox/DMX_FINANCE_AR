@@ -32,6 +32,7 @@ class Setting extends Model
             'pelunasan_payment_method' => 'BANK_TRANSFER',
             'pelunasan_other_income_account' => '710400',
             'pelunasan_titipan_account' => '210205',
+            'pelunasan_clearing_account' => '110294',
             'pelunasan_ar_account' => '110301',
         ];
     }

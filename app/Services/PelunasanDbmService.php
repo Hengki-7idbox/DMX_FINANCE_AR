@@ -433,7 +433,7 @@ class PelunasanDbmService
         $branch = $receipt->branch ?? 'JKT';
         $discAccount = $this->rules->mapDiscountAccount($this->rules->discAccount(), $branch);
         $bankNo = $receipt->parent_receipt_id !== null
-            ? $this->rules->titipanAccount()
+            ? $this->rules->clearingAccount()
             : $this->rules->bankAccount($receipt->bank_account, $branch);
 
         foreach ($receipt->lines as $line) {
@@ -1141,10 +1141,18 @@ class PelunasanDbmService
         $results = [];
 
         foreach ($receipts as $receipt) {
-            // Receipt asli yang sudah terkirim tetap bisa memicu turunan yang
-            // belum terkirim (mis. percobaan sebelumnya gagal di tengah jalan).
+            // Receipt asli yang sudah terkirim tapi masih punya turunan belum
+            // terkirim adalah kondisi setengah jalan (mis. percobaan lama gagal).
+            // Revert dulu seluruh pasangan agar saldo clearing/titipan bersih,
+            // lalu proses ulang dari awal dengan aturan terbaru.
             if ($receipt->status === DbmReceipt::STATUS_SENT) {
-                $pendingChildren = $this->pendingChildren($receipt);
+                $children = $this->allChildren($receipt);
+                $pendingChildren = $children->filter(fn (DbmReceipt $child) => in_array($child->status, [
+                    DbmReceipt::STATUS_DRAFT,
+                    DbmReceipt::STATUS_READY,
+                    DbmReceipt::STATUS_FAILED,
+                ], true));
+
                 if ($pendingChildren->isEmpty()) {
                     $results[] = $this->pushResultBase($receipt) + [
                         'status' => 'skipped',
@@ -1153,18 +1161,39 @@ class PelunasanDbmService
                     continue;
                 }
 
-                foreach ($pendingChildren as $child) {
-                    $results[] = $this->pushSingle($child, $dryRun, $userId);
+                if ($dryRun) {
+                    foreach ($pendingChildren as $child) {
+                        $results[] = $this->pushSingle($child, $dryRun, $userId);
+                    }
+                    continue;
                 }
-                continue;
+
+                $rollbackErrors = $this->rollbackSplitPair(
+                    $receipt,
+                    'Reset otomatis: receipt turunan belum terkirim.'
+                );
+
+                if ($rollbackErrors !== []) {
+                    $message = 'Gagal reset transaksi turunan: ' . implode('; ', $rollbackErrors);
+                    $receipt->update(['status' => DbmReceipt::STATUS_FAILED, 'message' => $message]);
+                    $results[] = $this->pushResultBase($receipt) + [
+                        'status' => 'failed',
+                        'message' => $message,
+                    ];
+                    continue;
+                }
+
+                $receipt = $receipt->fresh('lines');
             }
 
             // Tanggal invoice diambil dari Accurate Online; bila gagal, fallback
             // ke data lokal detail_sales. Invoice yang tanggalnya setelah tanggal
-            // pembayaran dipisah ke receipt turunan yang dibayar lewat titipan.
+            // pembayaran dipisah ke receipt turunan yang dibayar lewat akun
+            // clearing titipan (Kas & Bank).
             $this->syncInvoiceMeta($receipt);
             $this->fillInvoiceDatesFromLocal($receipt);
             $this->splitDeferredInvoices($receipt);
+            $hasChildren = $this->hasAnyChildren($receipt);
 
             $originalIndex = count($results);
             $result = $this->pushSingle($receipt, $dryRun, $userId);
@@ -1173,24 +1202,94 @@ class PelunasanDbmService
             $originalSent = $result['status'] === 'sent'
                 || (! $dryRun && DbmReceipt::whereKey($receipt->id)->value('status') === DbmReceipt::STATUS_SENT);
 
-            if ($originalSent || ($dryRun && $result['status'] === 'ready')) {
-                $pendingChildren = $this->pendingChildren($receipt);
-                $childSeqs = [];
-
-                foreach ($pendingChildren as $child) {
-                    $childResult = $this->pushSingle($child, $dryRun, $userId);
-                    $results[] = $childResult;
-                    if (isset($childResult['sequence_no'])) {
-                        $childSeqs[] = $childResult['sequence_no'];
+            if ($dryRun) {
+                if ($result['status'] === 'ready' && $hasChildren) {
+                    foreach ($this->pendingChildren($receipt) as $child) {
+                        $results[] = $this->pushSingle($child, $dryRun, $userId);
                     }
                 }
+                continue;
+            }
 
-                if (! $dryRun && $childSeqs !== []) {
-                    $results[$originalIndex]['message'] = trim(
-                        (string) ($results[$originalIndex]['message'] ?? '')
-                        . ' Dipecah ke titipan customer: ' . implode(', ', $childSeqs) . '.'
-                    );
+            if (! $originalSent) {
+                // Induk gagal/dilewati sebelum terkirim: kembalikan struktur lokal
+                // (baris turunan kembali ke induk) supaya percobaan ulang bersih.
+                if ($hasChildren) {
+                    $message = (string) ($result['message'] ?? 'Gagal mengirim receipt.');
+                    $this->rollbackSplitLocal($receipt, $message);
+                    $results[$originalIndex] = $result;
                 }
+                continue;
+            }
+
+            // Jurnal titipan/clearing wajib berhasil. Jika gagal, batalkan juga
+            // receipt induk yang sudah terlanjur dibuat di Accurate.
+            if (($result['overpay'] ?? null) !== null && ! ($result['journal']['ok'] ?? false)) {
+                $failure = 'Jurnal titipan gagal: ' . ($result['journal']['message'] ?? 'unknown');
+                $rollbackErrors = $this->rollbackSplitPair($receipt, $failure);
+                $message = $rollbackErrors === []
+                    ? $failure . ' Semua transaksi terkait telah direvert.'
+                    : $failure . ' Rollback gagal: ' . implode('; ', $rollbackErrors);
+
+                array_splice($results, $originalIndex, 1);
+                $results[] = $this->pushResultBase($receipt) + [
+                    'status' => 'failed',
+                    'message' => $message,
+                ];
+                continue;
+            }
+
+            $children = $hasChildren ? $this->allChildren($receipt) : collect();
+            $childResults = [];
+            $childSeqs = [];
+            $failure = null;
+
+            foreach ($children as $child) {
+                if ($child->status === DbmReceipt::STATUS_SENT) {
+                    $childSeqs[] = $child->sequence_no;
+                    continue;
+                }
+
+                $childResult = $this->pushSingle($child, false, $userId);
+                $childFresh = $child->fresh();
+                $childOk = ($childResult['status'] ?? null) === 'sent'
+                    || $childFresh?->status === DbmReceipt::STATUS_SENT;
+
+                if (! $childOk) {
+                    $failure = 'Transaksi turunan ' . $child->sequence_no . ' gagal: '
+                        . ($childResult['message'] ?? 'unknown');
+                    break;
+                }
+
+                $childResults[] = $childResult;
+                $childSeqs[] = $child->sequence_no;
+            }
+
+            if ($failure !== null) {
+                // Rule atomik: salah satu gagal -> revert induk + semua turunan
+                // di Accurate lalu kembalikan baris ke receipt induk lokal.
+                $rollbackErrors = $this->rollbackSplitPair($receipt, $failure);
+                $message = $rollbackErrors === []
+                    ? $failure . ' Semua transaksi terkait telah direvert.'
+                    : $failure . ' Rollback gagal: ' . implode('; ', $rollbackErrors);
+
+                array_splice($results, $originalIndex);
+                $results[] = $this->pushResultBase($receipt) + [
+                    'status' => 'failed',
+                    'message' => $message,
+                ];
+                continue;
+            }
+
+            foreach ($childResults as $childResult) {
+                $results[] = $childResult;
+            }
+
+            if ($childSeqs !== []) {
+                $results[$originalIndex]['message'] = trim(
+                    (string) ($results[$originalIndex]['message'] ?? '')
+                    . ' Dipecah ke titipan customer: ' . implode(', ', $childSeqs) . '.'
+                );
             }
         }
 
@@ -1226,6 +1325,212 @@ class PelunasanDbmService
             ->orderBy('payment_date')
             ->orderBy('id')
             ->get();
+    }
+
+    /** @return \Illuminate\Database\Eloquent\Collection<int,DbmReceipt> */
+    private function allChildren(DbmReceipt $receipt)
+    {
+        return DbmReceipt::with('lines')
+            ->where('parent_receipt_id', $receipt->id)
+            ->orderBy('payment_date')
+            ->orderBy('id')
+            ->get();
+    }
+
+    private function hasAnyChildren(DbmReceipt $receipt): bool
+    {
+        return DbmReceipt::where('parent_receipt_id', $receipt->id)->exists();
+    }
+
+    /**
+     * Rencana overpay efektif: receipt yang dipecah memakai akun clearing
+     * titipan (Kas & Bank), bukan akun liabilitas 210205.
+     *
+     * @return array{amount:float,account:string,type:string,number:string}|null
+     */
+    private function effectiveOverpayPlan(DbmReceipt $receipt): ?array
+    {
+        $plan = $this->overpayPlan($receipt);
+        if ($plan === null) {
+            return null;
+        }
+
+        if ($this->hasAnyChildren($receipt)) {
+            $plan['account'] = $this->rules->clearingAccount();
+            $plan['type'] = 'Titipan Customer - Clearing';
+        }
+
+        return $plan;
+    }
+
+    /**
+     * Jurnal overpay untuk receipt yang dipecah: Dr AR / Cr akun clearing.
+     *
+     * @param  array{amount:float,account:string,type:string,number:string}  $plan
+     * @return array<string,mixed>
+     */
+    private function createSplitOverpayJournal(DbmReceipt $receipt, array $plan): array
+    {
+        if (! $this->client->configured()) {
+            return ['ok' => false, 'message' => 'API Accurate belum dikonfigurasi.'];
+        }
+
+        $existing = $this->client->findByNumber('journal-voucher', $plan['number']);
+        if ($existing !== null) {
+            return [
+                'ok' => true,
+                'skipped' => true,
+                'id' => $existing['id'] ?? null,
+                'number' => $plan['number'],
+                'message' => 'Jurnal selisih sudah ada.',
+            ];
+        }
+
+        $payload = [
+            'transDate' => $this->apiDate($receipt->payment_date),
+            'number' => $plan['number'],
+            'description' => 'Selisih lebih bayar ' . $receipt->sequence_no,
+            'detailJournalVoucher' => [
+                [
+                    'accountNo' => $this->rules->arAccount(),
+                    'amount' => $plan['amount'],
+                    'amountType' => 'DEBIT',
+                    'memo' => 'Kelebihan bayar ' . $receipt->sequence_no,
+                    'customerNo' => (string) $receipt->bill_to_id_ext,
+                    'subsidiaryType' => 'CUSTOMER',
+                ],
+                [
+                    'accountNo' => $plan['account'],
+                    'amount' => $plan['amount'],
+                    'amountType' => 'CREDIT',
+                    'memo' => $plan['type'] . ' ' . $receipt->sequence_no,
+                ],
+            ],
+        ];
+
+        $res = $this->client->post('/accurate/api/journal-voucher/save.do', $payload);
+        usleep(130000);
+
+        if (! ($res['ok'] ?? false)) {
+            return [
+                'ok' => false,
+                'number' => $plan['number'],
+                'message' => $res['message'] ?? 'Gagal membuat jurnal selisih.',
+            ];
+        }
+
+        $saved = $res['body']['r'] ?? $res['body']['d'] ?? null;
+
+        return [
+            'ok' => true,
+            'id' => is_array($saved) ? ($saved['id'] ?? null) : null,
+            'number' => $plan['number'],
+            'account' => $plan['account'],
+            'amount' => $plan['amount'],
+            'type' => $plan['type'],
+        ];
+    }
+
+    /**
+     * Kembalikan struktur lokal: semua baris turunan pindah ke induk, receipt
+     * turunan dihapus, receipt induk ditandai gagal siap dicoba ulang.
+     */
+    private function rollbackSplitLocal(DbmReceipt $parent, string $message): void
+    {
+        $children = $this->allChildren($parent);
+
+        foreach ($children as $child) {
+            foreach ($child->lines as $line) {
+                $line->forceFill([
+                    'receipt_id' => $parent->id,
+                    'ppn_discount' => 0,
+                    'fee_amount' => 0,
+                    'fee_account' => null,
+                ])->save();
+            }
+            $child->delete();
+        }
+
+        $parent->update([
+            'status' => DbmReceipt::STATUS_FAILED,
+            'accurate_id' => null,
+            'accurate_number' => null,
+            'sent_at' => null,
+            'request_json' => null,
+            'response_json' => null,
+            'message' => $message,
+        ]);
+        $parent->load('lines');
+    }
+
+    /**
+     * Revert pasangan receipt induk + turunan di Accurate dan lokal.
+     * Urutan hapus: receipt turunan -> jurnal OVP -> receipt induk.
+     *
+     * @return array<int,string> daftar error rollback (kosong = berhasil)
+     */
+    private function rollbackSplitPair(DbmReceipt $parent, string $message): array
+    {
+        $errors = [];
+        $children = $this->allChildren($parent);
+
+        foreach ($children as $child) {
+            if ($child->status === DbmReceipt::STATUS_SENT || $child->accurate_id !== null) {
+                $childId = $child->accurate_id;
+                if ($childId === null) {
+                    $found = $this->findReceipt((string) $child->sequence_no);
+                    $childId = $found['id'] ?? null;
+                }
+
+                if ($childId !== null) {
+                    $res = $this->client->delete('sales-receipt', (int) $childId);
+                    usleep(130000);
+                    if (! ($res['ok'] ?? false)) {
+                        $errors[] = 'Hapus receipt ' . $child->sequence_no . ': '
+                            . ($res['message'] ?? 'gagal');
+                    }
+                }
+            }
+        }
+
+        try {
+            $journalNumber = $this->overpayJournalNumber($parent);
+            $existing = $this->client->findByNumber('journal-voucher', $journalNumber);
+            if ($existing !== null && isset($existing['id'])) {
+                $res = $this->client->delete('journal-voucher', (int) $existing['id']);
+                usleep(130000);
+                if (! ($res['ok'] ?? false)) {
+                    $errors[] = 'Hapus jurnal ' . $journalNumber . ': ' . ($res['message'] ?? 'gagal');
+                }
+            }
+        } catch (\Throwable $e) {
+            $errors[] = 'Cek jurnal OVP: ' . $e->getMessage();
+        }
+
+        if ($parent->status === DbmReceipt::STATUS_SENT || $parent->accurate_id !== null) {
+            $parentId = $parent->accurate_id;
+            if ($parentId === null) {
+                $found = $this->findReceipt((string) $parent->sequence_no);
+                $parentId = $found['id'] ?? null;
+            }
+
+            if ($parentId !== null) {
+                $res = $this->client->delete('sales-receipt', (int) $parentId);
+                usleep(130000);
+                if (! ($res['ok'] ?? false)) {
+                    $errors[] = 'Hapus receipt induk ' . $parent->sequence_no . ': '
+                        . ($res['message'] ?? 'gagal');
+                }
+            }
+        }
+
+        if ($errors !== []) {
+            return $errors;
+        }
+
+        $this->rollbackSplitLocal($parent, $message . ' Semua transaksi terkait telah direvert.');
+
+        return [];
     }
 
     /**
@@ -1343,7 +1648,7 @@ class PelunasanDbmService
                 'message' => $note,
                 'payload' => $payload,
                 'lines' => $lineInfo,
-                'overpay' => $this->overpayPlan($receipt),
+                'overpay' => $this->effectiveOverpayPlan($receipt),
                 'warnings' => $validation['warnings'],
             ];
         }
@@ -1375,10 +1680,14 @@ class PelunasanDbmService
         }
 
         // Selisih lebih bayar (cheque > uang masuk) direklasifikasi lewat jurnal.
-        $overpay = $this->overpayPlan($receipt);
+        // Untuk receipt yang dipecah, tujuan kreditnya akun clearing (Kas & Bank)
+        // supaya sales-receipt turunan bisa memakai akun yang sama.
+        $overpay = $this->effectiveOverpayPlan($receipt);
         $journal = null;
         if ($overpay !== null) {
-            $journal = $this->createOverpayJournal($receipt);
+            $journal = $this->hasAnyChildren($receipt)
+                ? $this->createSplitOverpayJournal($receipt, $overpay)
+                : $this->createOverpayJournal($receipt);
             if (! ($journal['ok'] ?? false)) {
                 $note = trim((string) $note . ' Jurnal selisih gagal: ' . ($journal['message'] ?? 'unknown'));
             }
@@ -1592,14 +1901,14 @@ class PelunasanDbmService
                 'transaction_id' => $receipt->transaction_id,
                 'branch' => $receipt->branch,
                 'payment_date' => $dateStr,
-                'bank_account' => $this->rules->titipanAccount(),
+                'bank_account' => $this->rules->clearingAccount(),
                 'cheque_no' => null,
                 'cheque_date' => $dateStr,
                 'cheque_amount' => $cheque,
                 'bill_to_id' => $receipt->bill_to_id,
                 'bill_to_id_ext' => $receipt->bill_to_id_ext,
                 'is_ppn' => $receipt->is_ppn,
-                'description' => 'Pelunasan dari titipan customer - ' . $receipt->sequence_no,
+                'description' => 'Pelunasan dari titipan customer (clearing) - ' . $receipt->sequence_no,
                 'status' => DbmReceipt::STATUS_READY,
             ]);
 

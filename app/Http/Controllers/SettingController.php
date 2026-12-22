@@ -36,6 +36,7 @@ class SettingController extends Controller
             'pelunasan_payment_method' => 'nullable|string|max:50',
             'pelunasan_other_income_account' => 'nullable|string|max:50',
             'pelunasan_titipan_account' => 'nullable|string|max:50',
+            'pelunasan_clearing_account' => 'nullable|string|max:50',
             'pelunasan_ar_account' => 'nullable|string|max:50',
             'accurate_host' => 'nullable|string|max:255',
             'accurate_warehouse_name' => 'nullable|string|max:100',

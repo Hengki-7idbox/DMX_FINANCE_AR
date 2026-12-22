@@ -31,6 +31,7 @@ class PelunasanRules
     // Harus akun liabilitas (OTHER_CURRENT_LIABILITY), bukan ACCOUNT_PAYABLE:
     // akun AP mewajibkan vendor pada jurnal sehingga jurnal overpay gagal.
     public const DEFAULT_TITIPAN_ACCOUNT = '210205';
+    public const DEFAULT_CLEARING_ACCOUNT = '110294';
     public const DEFAULT_AR_ACCOUNT = '110301';
     public const RESIDUAL_TOLERANCE = 25000.0;
     public const OVERPAY_TOLERANCE = 25000.0;
@@ -78,6 +79,16 @@ class PelunasanRules
     {
         return (string) (Setting::get('pelunasan_titipan_account')
             ?: self::DEFAULT_TITIPAN_ACCOUNT);
+    }
+
+    /**
+     * Akun clearing titipan customer (wajib tipe Kas & Bank agar bisa dipakai
+     * sebagai bankNo sales-receipt). Saldo akhir wajib 0 setiap bulan.
+     */
+    public function clearingAccount(): string
+    {
+        return (string) (Setting::get('pelunasan_clearing_account')
+            ?: self::DEFAULT_CLEARING_ACCOUNT);
     }
 
     public function arAccount(): string

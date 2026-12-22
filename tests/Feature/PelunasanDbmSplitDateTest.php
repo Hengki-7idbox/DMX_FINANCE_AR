@@ -167,7 +167,7 @@ class PelunasanDbmSplitDateTest extends TestCase
         $this->assertSame('DBM-2602-0909-A', $child->sequence_no);
         $this->assertSame(DbmReceipt::STATUS_SENT, $child->status);
         $this->assertSame('2026-02-15', $child->payment_date->toDateString());
-        $this->assertSame('210205', $child->bank_account);
+        $this->assertSame('110294', $child->bank_account);
         $this->assertSame(1750000.0, (float) $child->cheque_amount);
         $this->assertSame(['DMXB26020945'], $child->lines->pluck('ar_invoice_id')->all());
         $this->assertSame('2026-02-15', $child->lines->first()->invoice_date->toDateString());
@@ -187,7 +187,7 @@ class PelunasanDbmSplitDateTest extends TestCase
         $second = $salesPayloads[1];
         $this->assertSame('DBM-2602-0909-A', $second['number']);
         $this->assertSame('15/02/2026', $second['transDate']);
-        $this->assertSame('210205', $second['bankNo']);
+        $this->assertSame('110294', $second['bankNo']);
         $this->assertSame(1750000.0, (float) $second['chequeAmount']);
         $this->assertCount(1, $second['detailInvoice']);
         $this->assertSame('DMXB26020945', $second['detailInvoice'][0]['invoiceNo']);
@@ -202,8 +202,103 @@ class PelunasanDbmSplitDateTest extends TestCase
         $this->assertSame('DEBIT', $jd['detailJournalVoucher'][0]['amountType']);
         $this->assertSame(1750000.0, (float) $jd['detailJournalVoucher'][0]['amount']);
         $this->assertSame('TNPWP-030', $jd['detailJournalVoucher'][0]['customerNo']);
-        $this->assertSame('210205', $jd['detailJournalVoucher'][1]['accountNo']);
+        $this->assertSame('110294', $jd['detailJournalVoucher'][1]['accountNo']);
         $this->assertSame('CREDIT', $jd['detailJournalVoucher'][1]['amountType']);
         $this->assertSame(1750000.0, (float) $jd['detailJournalVoucher'][1]['amount']);
+    }
+
+    public function test_jika_turunan_gagal_maka_induk_dan_turunan_direvert(): void
+    {
+        $receipt = $this->makeReceipt();
+        $salesCalls = 0;
+
+        $client = Mockery::mock(AccurateApiClient::class);
+        $client->shouldReceive('configured')->andReturn(true);
+        $client->shouldReceive('getMany')->once()
+            ->andReturnUsing(function (array $requests) {
+                $out = [];
+                foreach ($requests as $req) {
+                    $no = $req['query']['filter.number.val'] ?? '';
+                    if ($no === 'DMXB26020846') {
+                        $out[] = ['ok' => true, 'body' => ['d' => [[
+                            'id' => 6758, 'number' => 'DMXB26020846',
+                            'transDate' => '14/02/2026', 'totalAmount' => 10800000,
+                            'dppAmount' => 0, 'tax1Amount' => 0, 'statusName' => 'Belum Lunas',
+                        ]]], 'message' => null];
+                    } elseif ($no === 'DMXB26020945') {
+                        $out[] = ['ok' => true, 'body' => ['d' => [[
+                            'id' => 6734, 'number' => 'DMXB26020945',
+                            'transDate' => '15/02/2026', 'totalAmount' => 1960000,
+                            'dppAmount' => 0, 'tax1Amount' => 0, 'statusName' => 'Belum Lunas',
+                        ]]], 'message' => null];
+                    } else {
+                        $out[] = ['ok' => true, 'body' => ['d' => []], 'message' => null];
+                    }
+                }
+
+                return $out;
+            });
+
+        $client->shouldReceive('get')->twice()
+            ->with('/accurate/api/sales-receipt/list.do', Mockery::type('array'))
+            ->andReturn(['ok' => true, 'body' => ['d' => []], 'message' => null]);
+
+        $client->shouldReceive('post')->twice()
+            ->with('/accurate/api/sales-receipt/save.do', Mockery::type('array'))
+            ->andReturnUsing(function () use (&$salesCalls) {
+                $salesCalls++;
+                if ($salesCalls === 1) {
+                    return [
+                        'ok' => true, 'status' => 200,
+                        'body' => ['d' => ['id' => 101, 'number' => 'DBM-2602-0909']],
+                        'message' => null,
+                    ];
+                }
+
+                return [
+                    'ok' => false, 'status' => 400,
+                    'body' => ['d' => ['Bank hanya dapat diisi dengan tipe Kas & Bank']],
+                    'message' => 'Bank hanya dapat diisi dengan tipe Kas & Bank',
+                ];
+            });
+
+        $client->shouldReceive('findByNumber')->twice()
+            ->with('journal-voucher', 'OVP-DBM-2602-0909')
+            ->andReturn(null, ['id' => 501, 'number' => 'OVP-DBM-2602-0909']);
+
+        $client->shouldReceive('post')->once()
+            ->with('/accurate/api/journal-voucher/save.do', Mockery::type('array'))
+            ->andReturn([
+                'ok' => true, 'status' => 200,
+                'body' => ['r' => ['id' => 501, 'number' => 'OVP-DBM-2602-0909']],
+                'message' => null,
+            ]);
+
+        $client->shouldReceive('delete')->once()
+            ->with('journal-voucher', 501)
+            ->andReturn(['ok' => true, 'status' => 200, 'body' => [], 'message' => null]);
+
+        $client->shouldReceive('delete')->once()
+            ->with('sales-receipt', 101)
+            ->andReturn(['ok' => true, 'status' => 200, 'body' => [], 'message' => null]);
+
+        $this->app->instance(AccurateApiClient::class, $client);
+        $this->app->forgetInstance(PelunasanDbmService::class);
+
+        $results = app(PelunasanDbmService::class)->push([$receipt->id], false, null);
+
+        $this->assertCount(1, $results);
+        $this->assertSame('failed', $results[0]['status']);
+        $this->assertStringContainsString('Semua transaksi terkait telah direvert', $results[0]['message']);
+
+        $receipt->refresh()->load('lines');
+        $this->assertSame(DbmReceipt::STATUS_FAILED, $receipt->status);
+        $this->assertNull($receipt->accurate_id);
+        $this->assertCount(2, $receipt->lines);
+        $this->assertSame(
+            ['DMXB26020846', 'DMXB26020945'],
+            $receipt->lines->pluck('ar_invoice_id')->sort()->values()->all()
+        );
+        $this->assertDatabaseMissing('dbm_receipts', ['parent_receipt_id' => $receipt->id]);
     }
 }

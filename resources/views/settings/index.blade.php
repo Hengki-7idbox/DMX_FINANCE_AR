@@ -128,6 +128,12 @@
                            class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
                 </div>
                 <div>
+                    <label for="pelunasan_clearing_account" class="mb-1 block text-xs font-medium text-muted-foreground">Akun Clearing Titipan (Kas &amp; Bank)</label>
+                    <input type="text" id="pelunasan_clearing_account" name="pelunasan_clearing_account" value="{{ old('pelunasan_clearing_account', $settings['pelunasan_clearing_account'] ?? '110294') }}"
+                           class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+                    <p class="mt-1 text-[11px] font-medium text-warning">Saldo akhir akun clearing wajib 0 setiap bulan.</p>
+                </div>
+                <div>
                     <label for="pelunasan_ar_account" class="mb-1 block text-xs font-medium text-muted-foreground">Akun Piutang (jurnal selisih)</label>
                     <input type="text" id="pelunasan_ar_account" name="pelunasan_ar_account" value="{{ old('pelunasan_ar_account', $settings['pelunasan_ar_account'] ?? '110301') }}"
                            class="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
