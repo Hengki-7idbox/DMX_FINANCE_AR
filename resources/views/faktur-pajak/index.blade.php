@@ -30,6 +30,20 @@
         </x-alert>
     @endif
 
+    {{-- Tab: Data | Double (reference ganda) --}}
+    <div class="mb-4 flex flex-wrap items-center gap-2 border-b border-border">
+        <button type="button" id="tab_btn_data" data-tab="data"
+                class="fp-tab-btn -mb-px border-b-2 px-4 py-2 text-sm font-medium">
+            Data
+        </button>
+        <button type="button" id="tab_btn_double" data-tab="double"
+                class="fp-tab-btn -mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2 text-sm font-medium">
+            Double
+            <span class="inline-flex min-w-[1.5rem] justify-center rounded-full px-1.5 py-0.5 text-xs font-semibold {{ $doubleCount > 0 ? 'bg-destructive text-white' : 'bg-muted text-muted-foreground' }}">{{ $doubleCount }}</span>
+        </button>
+    </div>
+
+    <div id="tab_panel_data">
     {{-- Filter bar: Status / Nama / Bulan / Tahun --}}
     <div class="mb-4 flex flex-wrap items-end gap-3 rounded-lg border border-border bg-card p-3">
         <div class="w-52">
@@ -119,6 +133,82 @@
             </table>
         </div>
     </x-card>
+    </div>
+
+    <div id="tab_panel_double" class="hidden">
+        @if(empty($doubles))
+            <x-alert type="info">Tidak ada reference double. Semua reference unik.</x-alert>
+        @else
+            <x-card>
+                <div class="border-b border-border px-4 py-3 text-xs text-muted-foreground">
+                    Reference yang dipakai oleh lebih dari satu Faktur Pajak (nomor FP berbeda).
+                    Klik 2x pada reference untuk mengubahnya, lalu muat ulang halaman.
+                </div>
+                <div class="table-container w-full overflow-x-auto overflow-y-hidden">
+                    <table id="double-table" class="w-full min-w-[1300px] caption-bottom text-sm whitespace-nowrap">
+                        <thead class="border-b border-border">
+                            <tr>
+                                <th class="h-10 px-2 text-left font-medium text-muted-foreground">Reference</th>
+                                <th class="h-10 px-2 text-left font-medium text-muted-foreground">No. Faktur Pajak</th>
+                                <th class="h-10 px-2 text-left font-medium text-muted-foreground">Tanggal</th>
+                                <th class="h-10 px-2 text-left font-medium text-muted-foreground">Periode</th>
+                                <th class="h-10 px-2 text-left font-medium text-muted-foreground">Tahun</th>
+                                <th class="h-10 px-2 text-left font-medium text-muted-foreground">Nama</th>
+                                <th class="h-10 px-2 text-left font-medium text-muted-foreground">Buyer Tin</th>
+                                <th class="h-10 px-2 text-right font-medium text-muted-foreground">DPP</th>
+                                <th class="h-10 px-2 text-right font-medium text-muted-foreground">PPN</th>
+                                <th class="h-10 px-2 text-left font-medium text-muted-foreground">Status FP</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($doubles as $group)
+                                @php
+                                    $rowspan = count($group['rows']);
+                                    $badgeClass = $group['differs']
+                                        ? 'bg-destructive text-white'
+                                        : 'bg-warning/15 text-warning ring-1 ring-warning/40';
+                                    $badgeLabel = $group['differs'] ? 'Perlu dicek' : 'Kemungkinan pengganti';
+                                @endphp
+                                @foreach($group['rows'] as $i => $row)
+                                    <tr class="border-t border-border align-top">
+                                        @if($i === 0)
+                                            <td rowspan="{{ $rowspan }}" class="px-2 py-2 align-top">
+                                                <span class="reference-cell cursor-pointer select-none font-semibold text-foreground decoration-dotted underline-offset-2 hover:underline"
+                                                      data-id="{{ $row['id'] }}" data-ref="{{ $row['reference'] }}"
+                                                      title="Klik 2x untuk edit reference">{{ $group['reference'] }}</span>
+                                                <div class="mt-1 text-xs text-muted-foreground">{{ $group['count'] }} baris</div>
+                                                <div class="mt-1">
+                                                    <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold {{ $badgeClass }}">{{ $badgeLabel }}</span>
+                                                </div>
+                                                <div class="mt-2 text-xs text-muted-foreground">
+                                                    DPP Rp {{ number_format($group['total_dpp'], 0, ',', '.') }}<br>
+                                                    PPN Rp {{ number_format($group['total_ppn'], 0, ',', '.') }}
+                                                </div>
+                                                <button type="button"
+                                                        class="btn-open-data mt-2 inline-flex items-center rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent"
+                                                        data-ref="{{ $group['reference'] }}">
+                                                    Buka di tab Data
+                                                </button>
+                                            </td>
+                                        @endif
+                                        <td class="px-2 py-2 font-medium text-foreground">{{ $row['tax_invoice_number'] ?: 'Belum terbit' }}</td>
+                                        <td class="px-2 py-2 text-muted-foreground">{{ $row['date'] ? \Illuminate\Support\Carbon::parse($row['date'])->format('d/m/Y') : '-' }}</td>
+                                        <td class="px-2 py-2 text-muted-foreground">{{ $row['period'] ?: '-' }}</td>
+                                        <td class="px-2 py-2 text-muted-foreground">{{ $row['tahun'] ?: '-' }}</td>
+                                        <td class="px-2 py-2 text-foreground">{{ $row['display_name'] ?: '-' }}</td>
+                                        <td class="px-2 py-2 text-muted-foreground">{{ $row['buyer_tin'] ?: '-' }}</td>
+                                        <td class="px-2 py-2 text-right text-foreground">Rp {{ number_format($row['selling_price'], 0, ',', '.') }}</td>
+                                        <td class="px-2 py-2 text-right text-foreground">Rp {{ number_format($row['vat'], 0, ',', '.') }}</td>
+                                        <td class="px-2 py-2 text-muted-foreground">{{ $row['tax_invoice_status'] ?: '-' }}</td>
+                                    </tr>
+                                @endforeach
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </x-card>
+        @endif
+    </div>
 
     {{-- Import Modal --}}
     <dialog id="import_modal" class="modal">
@@ -370,6 +460,50 @@
                 }
             });
 
+            // ==== Tab: Data | Double ====
+            var ACTIVE_TAB = @json($activeTab);
+            var tabBtns = document.querySelectorAll('.fp-tab-btn');
+            var panelData = document.getElementById('tab_panel_data');
+            var panelDouble = document.getElementById('tab_panel_double');
+
+            function setTab(name, updateUrl) {
+                var isDouble = name === 'double';
+                panelData.classList.toggle('hidden', isDouble);
+                panelDouble.classList.toggle('hidden', !isDouble);
+                tabBtns.forEach(function (btn) {
+                    var active = btn.getAttribute('data-tab') === name;
+                    btn.classList.toggle('border-primary', active);
+                    btn.classList.toggle('text-foreground', active);
+                    btn.classList.toggle('border-transparent', !active);
+                    btn.classList.toggle('text-muted-foreground', !active);
+                });
+                if (updateUrl && window.history && window.history.replaceState) {
+                    var url = new URL(window.location.href);
+                    if (isDouble) url.searchParams.set('tab', 'double');
+                    else url.searchParams.delete('tab');
+                    window.history.replaceState(null, '', url.toString());
+                }
+            }
+
+            tabBtns.forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    setTab(btn.getAttribute('data-tab'), true);
+                });
+            });
+
+            setTab(ACTIVE_TAB === 'double' ? 'double' : 'data', false);
+
+            // Tombol "Buka di tab Data": filter Unique=Double + cari reference.
+            document.querySelectorAll('.btn-open-data').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var ref = btn.getAttribute('data-ref') || '';
+                    setTab('data', true);
+                    $('#f_unique').val(['false']).trigger('change');
+                    table.search(ref).draw();
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                });
+            });
+
             function uniqueAttr(key) {
                 var seen = {};
                 FP_DATA.forEach(function (r) {
@@ -473,7 +607,7 @@
                 fpToastTimer = setTimeout(function () { t.classList.add('hidden'); }, 2500);
             }
 
-            $('#faktur-pajak-table').on('dblclick', '.reference-cell', function () {
+            $('#faktur-pajak-table, #double-table').on('dblclick', '.reference-cell', function () {
                 var id = Number(this.getAttribute('data-id'));
                 var row = null;
                 for (var i = 0; i < FP_DATA.length; i++) {

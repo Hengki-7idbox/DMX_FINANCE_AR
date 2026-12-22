@@ -312,6 +312,110 @@ class PelunasanDbmController extends Controller
     }
 
     /**
+     * Pratinjau jurnal umum pelunasan untuk DBM yang invoice-nya tidak ada di
+     * Accurate Online (tidak mengirim apa pun ke Accurate).
+     */
+    public function journalPreview(Request $request, PelunasanDbmService $service)
+    {
+        $data = $request->validate([
+            'id' => ['required', 'integer', 'exists:dbm_receipts,id'],
+        ]);
+
+        $receipt = DbmReceipt::with('lines')->findOrFail((int) $data['id']);
+        $plan = $service->journalPlan($receipt, true);
+
+        return response()->json([
+            'ok' => $plan['ok'],
+            'plan' => $plan,
+        ]);
+    }
+
+    /**
+     * Buat jurnal umum pelunasan lalu tandai baris Terkirim.
+     */
+    public function journalStore(Request $request, PelunasanDbmService $service)
+    {
+        $data = $request->validate([
+            'id' => ['required', 'integer', 'exists:dbm_receipts,id'],
+        ]);
+
+        $receipt = DbmReceipt::with('lines')->findOrFail((int) $data['id']);
+        $result = $service->createReceiptJournal($receipt, $request->user()?->id);
+
+        return response()->json($result, ($result['ok'] ?? false) ? 200 : 422);
+    }
+
+    /**
+     * Buat jurnal umum massal untuk baris terpilih. Baris yang tidak lolos
+     * pratinjau (tombol "Buat Jurnal" nonaktif di modal) dilewati otomatis
+     * dengan alasan masing-masing.
+     */
+    public function journalBulk(Request $request, PelunasanDbmService $service)
+    {
+        $data = $request->validate([
+            'ids' => ['required', 'array', 'min:1', 'max:50'],
+            'ids.*' => ['integer'],
+        ]);
+
+        $userId = $request->user()?->id;
+        $receipts = DbmReceipt::with('lines')
+            ->whereIn('id', array_map('intval', $data['ids']))
+            ->get()
+            ->keyBy('id');
+
+        $results = [];
+        $counts = ['sent' => 0, 'exists' => 0, 'skipped' => 0, 'failed' => 0];
+
+        foreach ($data['ids'] as $rawId) {
+            $id = (int) $rawId;
+            $receipt = $receipts->get($id);
+
+            if ($receipt === null) {
+                $counts['skipped']++;
+                $results[] = [
+                    'id' => $id,
+                    'sequence_no' => '#' . $id,
+                    'status' => 'skipped',
+                    'message' => 'Data receipt tidak ditemukan.',
+                ];
+                continue;
+            }
+
+            $base = ['id' => $receipt->id, 'sequence_no' => $receipt->sequence_no];
+
+            $plan = $service->journalPlan($receipt, true);
+            if (! $plan['ok']) {
+                $counts['skipped']++;
+                $results[] = $base + [
+                    'status' => 'skipped',
+                    'message' => implode(' ', $plan['issues']),
+                    'issues' => $plan['issues'],
+                ];
+                continue;
+            }
+
+            $result = $service->createReceiptJournal($receipt, $userId, $plan);
+            $status = ($result['ok'] ?? false)
+                ? (($result['status'] ?? null) === 'exists' ? 'exists' : 'sent')
+                : 'failed';
+            $counts[$status]++;
+
+            $results[] = $base + [
+                'status' => $status,
+                'accurate_id' => $result['accurate_id'] ?? null,
+                'accurate_number' => $result['accurate_number'] ?? null,
+                'message' => $result['message'] ?? null,
+            ];
+        }
+
+        return response()->json([
+            'ok' => $counts['failed'] === 0,
+            'counts' => $counts,
+            'results' => $results,
+        ]);
+    }
+
+    /**
      * Cek ulang mapping untuk receipt yang dulu dilewati/gagal.
      */
     public function revalidate(Request $request, PelunasanDbmService $service)

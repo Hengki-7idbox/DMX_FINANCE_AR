@@ -15,11 +15,14 @@ class DbmReceipt extends Model
     public const STATUS_SKIPPED = 'skipped';
     public const STATUS_REVERTED = 'reverted';
 
+    public const CREATED_VIA_RECEIPT = 'receipt';
+    public const CREATED_VIA_JOURNAL = 'journal';
+
     protected $fillable = [
         'upload_id', 'sequence_no', 'transaction_id', 'branch', 'payment_date',
         'bank_account', 'cheque_no', 'cheque_date', 'cheque_amount',
         'bill_to_id', 'bill_to_id_ext', 'is_ppn', 'ar_overpay', 'overpay_used',
-        'description', 'status', 'accurate_id', 'accurate_number', 'message',
+        'description', 'status', 'created_via', 'accurate_id', 'accurate_number', 'message',
         'request_json', 'response_json', 'sent_at', 'reverted_at',
         'reverted_by', 'version',
     ];

@@ -219,6 +219,9 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::post('pelunasan-dbm/push', [PelunasanDbmController::class, 'push'])->name('pelunasan-dbm.push');
     Route::post('pelunasan-dbm/revert', [PelunasanDbmController::class, 'revert'])->name('pelunasan-dbm.revert');
     Route::post('pelunasan-dbm/simulate', [PelunasanDbmController::class, 'simulate'])->name('pelunasan-dbm.simulate');
+    Route::post('pelunasan-dbm/journal-preview', [PelunasanDbmController::class, 'journalPreview'])->name('pelunasan-dbm.journal-preview');
+    Route::post('pelunasan-dbm/journal', [PelunasanDbmController::class, 'journalStore'])->name('pelunasan-dbm.journal');
+    Route::post('pelunasan-dbm/journals', [PelunasanDbmController::class, 'journalBulk'])->name('pelunasan-dbm.journal-bulk');
     Route::post('pelunasan-dbm/revalidate', [PelunasanDbmController::class, 'revalidate'])->name('pelunasan-dbm.revalidate');
     Route::post('pelunasan-dbm/delete-uploads', [PelunasanDbmController::class, 'deleteUploads'])->name('pelunasan-dbm.delete-uploads');
     Route::post('pelunasan-dbm/delete-range', [PelunasanDbmController::class, 'deleteRange'])->name('pelunasan-dbm.delete-range');

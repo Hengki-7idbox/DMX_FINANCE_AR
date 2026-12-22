@@ -33,7 +33,7 @@ class FakturPajakController extends Controller
         12 => 'Desember',
     ];
 
-    public function index()
+    public function index(Request $request)
     {
         $rows = FakturPajak::query()
             ->orderByDesc('tax_invoice_date')
@@ -45,8 +45,12 @@ class FakturPajakController extends Controller
             ->get(['doc_number', 'amount', 'tax_base'])
             ->keyBy('doc_number');
 
-        // Frekuensi reference (utk badge Unique/Double).
-        $refCounts = $rows->pluck('reference')->countBy();
+        // Frekuensi reference (utk badge Unique/Double). Dinormalisasi trim + uppercase,
+        // reference kosong tidak dihitung double.
+        $refCounts = $rows
+            ->map(fn ($r) => self::refKey($r->reference))
+            ->filter(fn ($key) => $key !== '')
+            ->countBy();
 
         $payload = $rows->map(function ($r) use ($external, $refCounts) {
             $ext = $external->get($r->reference);
@@ -54,12 +58,13 @@ class FakturPajakController extends Controller
             $isBalance = $isMatch
                 && (float) $ext->amount === (float) $r->selling_price
                 && (float) $ext->tax_base === (float) $r->vat;
+            $refKey = self::refKey($r->reference);
 
             return [
                 'id' => $r->id,
                 'status' => $isMatch ? 'match' : 'unmatch',
                 'balance' => $isMatch ? $isBalance : null,
-                'is_unique' => ($refCounts[$r->reference] ?? 0) <= 1,
+                'is_unique' => $refKey === '' || ($refCounts[$refKey] ?? 0) <= 1,
                 'buyer_tin' => $r->buyer_tin,
                 'display_name' => $r->display_name,
                 'tax_invoice_code' => $r->tax_invoice_code,
@@ -109,8 +114,35 @@ class FakturPajakController extends Controller
             $tahunOptions = [(string) $defaultTahun];
         }
 
+        // Grup reference double: reference sama dengan >1 baris (nomor FP beda).
+        $doubles = $payload
+            ->filter(fn ($row) => self::refKey($row['reference']) !== '' && ! $row['is_unique'])
+            ->groupBy(fn ($row) => self::refKey($row['reference']))
+            ->map(function ($group, $key) {
+                $first = $group->first();
+                $names = $group->pluck('display_name')->map(fn ($v) => trim((string) $v))->unique()->values();
+                $prices = $group->pluck('selling_price')->map(fn ($v) => (float) $v)->unique()->values();
+                $tins = $group->pluck('buyer_tin')->map(fn ($v) => trim((string) $v))->unique()->values();
+
+                return [
+                    'reference' => (string) $first['reference'],
+                    'key' => $key,
+                    'count' => $group->count(),
+                    'differs' => $names->count() > 1 || $prices->count() > 1 || $tins->count() > 1,
+                    'total_dpp' => (float) $group->sum('selling_price'),
+                    'total_ppn' => (float) $group->sum('vat'),
+                    'rows' => $group->values()->all(),
+                ];
+            })
+            ->sortBy(fn ($g) => $g['reference'])
+            ->values()
+            ->all();
+
         return view('faktur-pajak.index', [
             'payload' => $payload,
+            'doubles' => $doubles,
+            'doubleCount' => count($doubles),
+            'activeTab' => $request->query('tab') === 'double' ? 'double' : 'data',
             'bulanNames' => self::BULAN,
             'defaultBulan' => $defaultBulan,
             'defaultTahun' => $defaultTahun,
@@ -118,6 +150,29 @@ class FakturPajakController extends Controller
             'defaultSampai' => $defaultSampai,
             'tahunOptions' => $tahunOptions,
         ]);
+    }
+
+    /**
+     * Kunci normalisasi reference untuk deteksi double.
+     */
+    public static function refKey(?string $reference): string
+    {
+        return mb_strtoupper(trim((string) $reference));
+    }
+
+    /**
+     * Jumlah reference double saat ini (grup, bukan baris).
+     */
+    private function doubleReferenceCount(): int
+    {
+        return FakturPajak::query()
+            ->whereNotNull('reference')
+            ->pluck('reference')
+            ->map(fn ($v) => self::refKey($v))
+            ->filter(fn ($key) => $key !== '')
+            ->countBy()
+            ->filter(fn ($n) => $n > 1)
+            ->count();
     }
 
     public function import(Request $request)
@@ -150,8 +205,14 @@ class FakturPajakController extends Controller
             $message .= sprintf(' %d baris belum terbit nomor FP (draft).', $import->getDraftCount());
         }
 
+        $doubleGroups = $this->doubleReferenceCount();
+
+        if ($doubleGroups > 0) {
+            $message .= sprintf(' Ditemukan %d reference double — lihat tab Double.', $doubleGroups);
+        }
+
         return redirect()
-            ->route('faktur-pajak.index')
+            ->route('faktur-pajak.index', $doubleGroups > 0 ? ['tab' => 'double'] : [])
             ->with('success', $message);
     }
 

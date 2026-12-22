@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\DbmReceipt;
 use App\Models\DbmReceiptLine;
 use App\Models\DbmUpload;
+use App\Models\MappingCustomer;
 use App\Models\Setting;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -636,6 +637,448 @@ class PelunasanDbmService
     }
 
     /**
+     * Rencana jurnal umum pelunasan untuk DBM yang invoice-nya tidak ada di
+     * Accurate Online (tanpa menulis apa pun ke Accurate/DB).
+     *
+     * Debit  : bank (cheque) + diskon PPN + biaya + diskon XML
+     * Kredit : piutang (110301) per invoice + selisih lebih bayar
+     *
+     * @return array<string,mixed>
+     */
+    public function journalPlan(DbmReceipt $receipt, bool $checkAccurate = true): array
+    {
+        $receipt->loadMissing('lines');
+
+        $issues = [];
+        $warnings = [];
+
+        if (! $this->rules->isDbm($receipt->sequence_no)) {
+            $issues[] = 'Nomor bukan DBM (uang masuk) — tidak bisa dibuat jurnal pelunasan.';
+        }
+        if ($receipt->status === DbmReceipt::STATUS_SENT) {
+            $issues[] = 'Baris sudah berstatus Terkirim.';
+        }
+        if (trim((string) $receipt->bill_to_id_ext) === '') {
+            $issues[] = 'Mapping customer "' . $receipt->bill_to_id . '" tidak ditemukan.';
+        }
+        if ($receipt->payment_date === null) {
+            $issues[] = 'Tanggal pembayaran kosong.';
+        } elseif ($dateProblem = $this->dateProblem($receipt->payment_date->format('Y-m-d'))) {
+            $issues[] = $dateProblem;
+        }
+        if ((float) $receipt->cheque_amount <= 0) {
+            $issues[] = 'Nilai chequeAmount <= 0.';
+        }
+        if ($receipt->lines->isEmpty()) {
+            $issues[] = 'Tidak ada baris invoice.';
+        }
+        foreach ($receipt->lines as $line) {
+            if ((float) $line->payment_amount <= 0) {
+                $issues[] = 'Invoice ' . $line->ar_invoice_id . ' bernilai <= 0.';
+            }
+        }
+
+        $invoices = $receipt->lines
+            ->groupBy(fn (DbmReceiptLine $line) => (string) $line->ar_invoice_id)
+            ->map(fn ($lines) => [
+                'invoice' => (string) $lines->first()->ar_invoice_id,
+                'cash' => round((float) $lines->sum(fn (DbmReceiptLine $l) => (float) $l->payment_amount), 2),
+                'xml_discount' => round((float) $lines->sum(fn (DbmReceiptLine $l) => $l->xmlDiscountTotal()), 2),
+            ])
+            ->values()
+            ->all();
+
+        $cashTotal = round((float) array_sum(array_column($invoices, 'cash')), 2);
+        $cheque = round((float) $receipt->cheque_amount, 2);
+
+        if ($cheque + 0.005 < $cashTotal) {
+            $issues[] = 'Nilai cheque lebih kecil dari total uang masuk invoice.';
+        }
+
+        if ($checkAccurate && $issues === []) {
+            if (! $this->client->configured()) {
+                $issues[] = 'API Accurate belum dikonfigurasi.';
+            } else {
+                $numbers = array_column($invoices, 'invoice');
+                $requests = array_map(fn ($no) => [
+                    'path' => '/accurate/api/sales-invoice/list.do',
+                    'query' => [
+                        'filter.number.op' => 'EQUAL',
+                        'filter.number.val' => $no,
+                        'sp.pageSize' => 2,
+                        'fields' => 'id,number,statusName',
+                    ],
+                ], $numbers);
+
+                $found = [];
+                $apiError = false;
+
+                foreach ($this->client->getMany($requests, 4) as $i => $res) {
+                    $no = (string) ($numbers[$i] ?? '');
+                    if (! ($res['ok'] ?? false)) {
+                        usleep(220000);
+                        $res = $this->client->get('/accurate/api/sales-invoice/list.do', [
+                            'filter.number.op' => 'EQUAL',
+                            'filter.number.val' => $no,
+                            'sp.pageSize' => 2,
+                            'fields' => 'id,number,statusName',
+                        ]);
+                    }
+                    if (! ($res['ok'] ?? false)) {
+                        $apiError = true;
+                        continue;
+                    }
+                    if (is_array($res['body']['d'][0] ?? null)) {
+                        $found[] = $no;
+                    }
+                }
+
+                foreach ($found as $no) {
+                    $issues[] = 'Invoice ' . $no . ' masih ada di Accurate — gunakan Kirim ke Accurate biasa.';
+                }
+                if ($apiError) {
+                    $issues[] = 'Gagal memeriksa invoice ke Accurate. Coba lagi.';
+                }
+            }
+        }
+
+        $number = (string) $receipt->sequence_no;
+        $dateLabel = $receipt->payment_date?->format('d/m/Y') ?? '';
+        $branch = $receipt->branch ?? 'JKT';
+        $customerNo = trim((string) $receipt->bill_to_id_ext);
+        $customerName = $this->customerDisplayName($customerNo, $receipt->bill_to_id);
+        $count = count($invoices);
+        $bankNo = $this->rules->bankAccount($receipt->bank_account, $branch);
+        $arNo = $this->rules->arAccount();
+        $discAccount = $this->rules->discAccount();
+
+        $debitLines = [];
+        $creditLines = [];
+        $debitTotal = 0.0;
+        $creditTotal = 0.0;
+
+        $bankMemo = 'Pelunasan Customer - ' . trim($customerNo . ' ' . $customerName)
+            . ' - Tanggal ' . $dateLabel . ' - (' . $count . ' invoice)';
+        $debitLines[] = [
+            'account_no' => (string) $bankNo,
+            'amount_type' => 'DEBIT',
+            'amount' => $cheque,
+            'memo' => $bankMemo,
+        ];
+        $debitTotal += $cheque;
+
+        $details = DB::table('detail_sales')
+            ->where('source_type', 'external')
+            ->whereIn('doc_number', array_column($invoices, 'invoice'))
+            ->get();
+
+        $detailMap = [];
+        foreach ($details as $detail) {
+            $key = (string) $detail->doc_number;
+            if (! isset($detailMap[$key]) || (string) $detail->customer_code === $customerNo) {
+                $detailMap[$key] = $detail;
+            }
+        }
+
+        $ppnTotal = 0.0;
+        $feeByAccount = [];
+        $xmlDiscountByAccount = [];
+        $summary = [
+            'cash' => 0.0,
+            'xml_discount' => 0.0,
+            'ppn_discount' => 0.0,
+            'fee' => 0.0,
+            'overpay' => 0.0,
+            'invoices' => $count,
+            'without_detail' => 0,
+            'partial' => 0,
+        ];
+
+        foreach ($invoices as $index => $invoice) {
+            $settled = round($invoice['cash'] + $invoice['xml_discount'], 2);
+            $detail = $detailMap[$invoice['invoice']] ?? null;
+            $ppnDiscount = 0.0;
+            $fee = 0.0;
+            $feeAccount = null;
+
+            if ($detail !== null) {
+                $total = (float) $detail->invoice_amount;
+                $dpp = (float) $detail->amount;
+                $ppn = (float) $detail->tax_base;
+
+                $ppnDiscount = $this->rules->ppnDiscount($settled, $total, $dpp, $ppn);
+                $residual = round($total - $settled - $ppnDiscount, 2);
+                $feeInfo = $this->rules->residualFee($residual);
+                $fee = (float) $feeInfo['amount'];
+                $feeAccount = $feeInfo['account'];
+
+                if ($residual > PelunasanRules::RESIDUAL_TOLERANCE) {
+                    $summary['partial']++;
+                    $warnings[] = 'Invoice ' . $invoice['invoice'] . ' dibayar sebagian; sisa '
+                        . number_format($residual, 0, ',', '.') . ' tetap di piutang.';
+                }
+            } else {
+                $summary['without_detail']++;
+                $warnings[] = 'Data invoice ' . $invoice['invoice']
+                    . ' tidak ada di data lokal; diskon PPN tidak dihitung.';
+            }
+
+            foreach ($receipt->lines as $line) {
+                if ((string) $line->ar_invoice_id !== $invoice['invoice']) {
+                    continue;
+                }
+                foreach ((array) $line->xml_discount_lines as $discount) {
+                    $acc = $this->rules->mapDiscountAccount((string) ($discount['accountNo'] ?? ''), $branch);
+                    $amount = (float) ($discount['amount'] ?? 0);
+                    if ($acc !== '' && $amount != 0.0) {
+                        $xmlDiscountByAccount[$acc] = round(($xmlDiscountByAccount[$acc] ?? 0) + $amount, 2);
+                    }
+                }
+            }
+
+            $credit = round($settled + $ppnDiscount + $fee, 2);
+            $ppnTotal += $ppnDiscount;
+            if ($fee > 0 && $feeAccount !== null) {
+                $feeByAccount[$feeAccount] = round(($feeByAccount[$feeAccount] ?? 0) + $fee, 2);
+            }
+
+            $creditLines[] = [
+                'account_no' => (string) $arNo,
+                'amount_type' => 'CREDIT',
+                'amount' => $credit,
+                'memo' => 'Pelunasan invoice - ' . $invoice['invoice'] . ' - '
+                    . trim($customerNo . ' ' . $customerName) . ' - ' . $dateLabel
+                    . ' - ' . ($index + 1) . '/' . $count,
+                'customer_no' => $customerNo,
+                'subsidiary_type' => 'CUSTOMER',
+                'invoice' => $invoice['invoice'],
+            ];
+            $creditTotal += $credit;
+
+            $summary['cash'] += $invoice['cash'];
+            $summary['xml_discount'] += $invoice['xml_discount'];
+        }
+
+        if ($ppnTotal > 0) {
+            $ppnTotal = round($ppnTotal, 2);
+            $debitLines[] = [
+                'account_no' => (string) $discAccount,
+                'amount_type' => 'DEBIT',
+                'amount' => $ppnTotal,
+                'memo' => 'Diskon PPN - Pelunasan ' . $number,
+            ];
+            $debitTotal += $ppnTotal;
+            $summary['ppn_discount'] = $ppnTotal;
+        }
+
+        foreach ($feeByAccount as $acc => $amount) {
+            $debitLines[] = [
+                'account_no' => (string) $acc,
+                'amount_type' => 'DEBIT',
+                'amount' => $amount,
+                'memo' => 'Biaya penutup selisih - Pelunasan ' . $number,
+            ];
+            $debitTotal += $amount;
+            $summary['fee'] += $amount;
+        }
+
+        foreach ($xmlDiscountByAccount as $acc => $amount) {
+            $debitLines[] = [
+                'account_no' => (string) $acc,
+                'amount_type' => 'DEBIT',
+                'amount' => $amount,
+                'memo' => 'Diskon pelunasan - ' . $number,
+            ];
+            $debitTotal += $amount;
+        }
+
+        $overpay = round($cheque - $cashTotal, 2);
+        if ($overpay > 0.005) {
+            $overpayAccount = $this->rules->overpayAccount($overpay);
+            if ($overpayAccount === null) {
+                $issues[] = 'Akun selisih lebih bayar belum diatur.';
+            } else {
+                $creditLines[] = [
+                    'account_no' => (string) $overpayAccount,
+                    'amount_type' => 'CREDIT',
+                    'amount' => $overpay,
+                    'memo' => 'Selisih lebih bayar - ' . $number,
+                ];
+                $creditTotal += $overpay;
+                $summary['overpay'] = $overpay;
+            }
+        }
+
+        $lines = array_merge($debitLines, $creditLines);
+        $debitTotal = round($debitTotal, 2);
+        $creditTotal = round($creditTotal, 2);
+
+        if ($issues === [] && abs($debitTotal - $creditTotal) > 0.01) {
+            $issues[] = 'Jurnal tidak seimbang (debit ' . number_format($debitTotal, 2, ',', '.')
+                . ' vs kredit ' . number_format($creditTotal, 2, ',', '.'). ').';
+        }
+
+        return [
+            'ok' => $issues === [],
+            'issues' => array_values(array_unique($issues)),
+            'warnings' => array_values(array_unique($warnings)),
+            'number' => $number,
+            'trans_date' => $dateLabel,
+            'trans_date_iso' => $receipt->payment_date?->format('Y-m-d'),
+            'description' => $bankMemo,
+            'customer_no' => $customerNo,
+            'customer_name' => $customerName,
+            'invoices' => $count,
+            'lines' => $lines,
+            'totals' => ['debit' => $debitTotal, 'credit' => $creditTotal],
+            'summary' => $summary,
+        ];
+    }
+
+    /**
+     * Buat jurnal umum pelunasan di Accurate Online lalu tandai baris Terkirim.
+     *
+     * @return array<string,mixed>
+     */
+    public function createReceiptJournal(DbmReceipt $receipt, ?int $userId = null, ?array $plan = null): array
+    {
+        $plan = $plan ?? $this->journalPlan($receipt, true);
+
+        if (! $plan['ok']) {
+            return [
+                'ok' => false,
+                'id' => $receipt->id,
+                'sequence_no' => $receipt->sequence_no,
+                'message' => implode(' ', $plan['issues']),
+                'plan' => $plan,
+            ];
+        }
+
+        $number = (string) $receipt->sequence_no;
+
+        $existing = $this->client->findByNumber('journal-voucher', $number);
+        if ($existing !== null && isset($existing['id'])) {
+            $receipt->update([
+                'status' => DbmReceipt::STATUS_SENT,
+                'created_via' => DbmReceipt::CREATED_VIA_JOURNAL,
+                'accurate_id' => (int) $existing['id'],
+                'accurate_number' => (string) ($existing['number'] ?? $number),
+                'sent_at' => now(),
+                'message' => 'Jurnal umum sudah ada di Accurate.',
+            ]);
+
+            return [
+                'ok' => true,
+                'skipped' => true,
+                'status' => 'exists',
+                'id' => $receipt->id,
+                'sequence_no' => $number,
+                'accurate_id' => $existing['id'],
+                'accurate_number' => (string) ($existing['number'] ?? $number),
+                'message' => 'Jurnal umum sudah ada di Accurate — baris ditandai Terkirim.',
+                'lines' => $plan['lines'],
+                'totals' => $plan['totals'],
+            ];
+        }
+
+        $payload = [
+            'number' => $plan['number'],
+            'transDate' => $plan['trans_date'],
+            'description' => $plan['description'],
+            'detailJournalVoucher' => array_map(function ($line) {
+                $item = [
+                    'accountNo' => $line['account_no'],
+                    'amount' => $line['amount'],
+                    'amountType' => $line['amount_type'],
+                    'memo' => $line['memo'],
+                ];
+                if (trim((string) ($line['customer_no'] ?? '')) !== '') {
+                    $item['customerNo'] = $line['customer_no'];
+                    $item['subsidiaryType'] = $line['subsidiary_type'] ?? 'CUSTOMER';
+                }
+
+                return $item;
+            }, $plan['lines']),
+        ];
+
+        $response = $this->client->post('/accurate/api/journal-voucher/save.do', $payload);
+        usleep(130000);
+
+        if (! ($response['ok'] ?? false)) {
+            $message = $response['message'] ?? 'Gagal membuat jurnal umum di Accurate.';
+            $receipt->update([
+                'message' => 'Jurnal umum gagal dibuat: ' . $message,
+                'request_json' => json_encode($payload),
+                'response_json' => $this->responseLog($response['body'] ?? [], true),
+            ]);
+
+            return [
+                'ok' => false,
+                'id' => $receipt->id,
+                'sequence_no' => $number,
+                'message' => $message,
+                'lines' => $plan['lines'],
+                'totals' => $plan['totals'],
+            ];
+        }
+
+        $saved = is_array($response['body']['d'] ?? null) ? $response['body']['d'] : [];
+        $accurateId = $saved['id'] ?? null;
+        $accurateNumber = $saved['number'] ?? null;
+
+        if ($accurateId === null) {
+            $found = $this->client->findByNumber('journal-voucher', $number);
+            $accurateId = $found['id'] ?? null;
+            $accurateNumber = $found['number'] ?? null;
+        }
+
+        $receipt->update([
+            'status' => DbmReceipt::STATUS_SENT,
+            'created_via' => DbmReceipt::CREATED_VIA_JOURNAL,
+            'accurate_id' => $accurateId !== null ? (int) $accurateId : null,
+            'accurate_number' => (string) ($accurateNumber ?: $number),
+            'sent_at' => now(),
+            'message' => 'Jurnal umum ' . $number . ' dibuat di Accurate.',
+            'request_json' => json_encode($payload),
+            'response_json' => $this->responseLog($response['body'] ?? []),
+        ]);
+
+        return [
+            'ok' => true,
+            'status' => 'sent',
+            'id' => $receipt->id,
+            'sequence_no' => $number,
+            'accurate_id' => $accurateId,
+            'accurate_number' => (string) ($accurateNumber ?: $number),
+            'message' => 'Jurnal umum ' . $number . ' berhasil dibuat.',
+            'lines' => $plan['lines'],
+            'totals' => $plan['totals'],
+        ];
+    }
+
+    /**
+     * Nama customer untuk deskripsi jurnal (mapping eksternal, fallback kode internal).
+     */
+    private function customerDisplayName(string $customerNo, ?string $fallback = null): string
+    {
+        try {
+            $name = MappingCustomer::query()
+                ->where('kode_external', $customerNo)
+                ->orderByRaw("CASE WHEN nama_external IS NULL OR nama_external = '' THEN 1 ELSE 0 END")
+                ->value('nama_external');
+        } catch (\Throwable) {
+            $name = null;
+        }
+
+        $name = trim((string) $name);
+        if ($name !== '') {
+            return $name;
+        }
+
+        return trim((string) $fallback) ?: $customerNo;
+    }
+
+    /**
      * Validasi lokal + ambil data invoice (total/DPP/PPN) dari Accurate.
      *
      * @return array{ok:bool,issues:array<int,string>,warnings:array<int,string>}
@@ -981,6 +1424,42 @@ class PelunasanDbmService
                 continue;
             }
 
+            // Baris yang dikirim sebagai jurnal umum dihapus dari journal-voucher,
+            // bukan dari sales-receipt.
+            if ($receipt->created_via === DbmReceipt::CREATED_VIA_JOURNAL) {
+                $lookup = $this->client->lookupByNumber('journal-voucher', (string) $receipt->sequence_no);
+                if (! $lookup['ok']) {
+                    $results[] = $base + [
+                        'status' => 'failed',
+                        'message' => $lookup['message'] ?: 'Gagal memeriksa jurnal di Accurate.',
+                    ];
+                    continue;
+                }
+
+                $journalId = $lookup['row']['id'] ?? $receipt->accurate_id;
+                if ($journalId === null) {
+                    $results[] = $base + ['status' => 'skipped', 'message' => 'Jurnal umum tidak ditemukan di Accurate.'];
+                    continue;
+                }
+
+                $res = $this->client->delete('journal-voucher', (int) $journalId);
+                usleep(130000);
+                if (! ($res['ok'] ?? false)) {
+                    $results[] = $base + ['status' => 'failed', 'message' => $res['message'] ?? 'Gagal menghapus jurnal di Accurate.'];
+                    continue;
+                }
+
+                $receipt->update([
+                    'status' => DbmReceipt::STATUS_REVERTED,
+                    'accurate_id' => (int) $journalId,
+                    'reverted_at' => now(),
+                    'reverted_by' => $userId,
+                    'message' => 'Direvert: jurnal umum dihapus dari Accurate.',
+                ]);
+                $results[] = $base + ['status' => 'reverted', 'message' => 'Berhasil direvert (jurnal umum).'];
+                continue;
+            }
+
             // accurate_id lama bisa kosong (save.do hanya mengembalikan pesan),
             // jadi cari ulang lewat nomor receipt.
             $accurateId = $receipt->accurate_id;
@@ -1050,31 +1529,60 @@ class PelunasanDbmService
             $base = ['id' => $receipt->id, 'sequence_no' => $receipt->sequence_no];
 
             if ($receipt->status === DbmReceipt::STATUS_SENT) {
-                // Jurnal selisih harus dihapus lebih dulu supaya saldo overpay kembali.
-                $this->deleteOverpayJournal($receipt);
-
-                $accurateId = $receipt->accurate_id;
-                if ($accurateId === null) {
-                    $found = $this->findReceipt((string) $receipt->sequence_no);
-                    $accurateId = $found['id'] ?? null;
-                }
-
-                if ($accurateId !== null) {
-                    $res = $this->client->delete('sales-receipt', (int) $accurateId);
-                    usleep(130000);
-                    if (! ($res['ok'] ?? false)) {
+                if ($receipt->created_via === DbmReceipt::CREATED_VIA_JOURNAL) {
+                    $lookup = $this->client->lookupByNumber('journal-voucher', (string) $receipt->sequence_no);
+                    if (! $lookup['ok']) {
                         $failed++;
                         $results[] = $base + [
                             'status' => 'failed',
-                            'message' => $res['message'] ?? 'Gagal menghapus di Accurate.',
+                            'message' => $lookup['message'] ?: 'Gagal memeriksa jurnal di Accurate.',
                         ];
-
-                        // Jangan hapus data lokal kalau receipt masih ada di Accurate.
                         continue;
                     }
-                    $results[] = $base + ['status' => 'deleted', 'message' => 'Receipt dihapus dari Accurate.'];
+
+                    $journalId = $lookup['row']['id'] ?? $receipt->accurate_id;
+                    if ($journalId !== null) {
+                        $res = $this->client->delete('journal-voucher', (int) $journalId);
+                        usleep(130000);
+                        if (! ($res['ok'] ?? false)) {
+                            $failed++;
+                            $results[] = $base + [
+                                'status' => 'failed',
+                                'message' => $res['message'] ?? 'Gagal menghapus jurnal di Accurate.',
+                            ];
+                            continue;
+                        }
+                        $results[] = $base + ['status' => 'deleted', 'message' => 'Jurnal umum dihapus dari Accurate.'];
+                    } else {
+                        $results[] = $base + ['status' => 'deleted', 'message' => 'Tidak ada di Accurate — data lokal dihapus.'];
+                    }
                 } else {
-                    $results[] = $base + ['status' => 'deleted', 'message' => 'Tidak ada di Accurate — data lokal dihapus.'];
+                    // Jurnal selisih harus dihapus lebih dulu supaya saldo overpay kembali.
+                    $this->deleteOverpayJournal($receipt);
+
+                    $accurateId = $receipt->accurate_id;
+                    if ($accurateId === null) {
+                        $found = $this->findReceipt((string) $receipt->sequence_no);
+                        $accurateId = $found['id'] ?? null;
+                    }
+
+                    if ($accurateId !== null) {
+                        $res = $this->client->delete('sales-receipt', (int) $accurateId);
+                        usleep(130000);
+                        if (! ($res['ok'] ?? false)) {
+                            $failed++;
+                            $results[] = $base + [
+                                'status' => 'failed',
+                                'message' => $res['message'] ?? 'Gagal menghapus di Accurate.',
+                            ];
+
+                            // Jangan hapus data lokal kalau receipt masih ada di Accurate.
+                            continue;
+                        }
+                        $results[] = $base + ['status' => 'deleted', 'message' => 'Receipt dihapus dari Accurate.'];
+                    } else {
+                        $results[] = $base + ['status' => 'deleted', 'message' => 'Tidak ada di Accurate — data lokal dihapus.'];
+                    }
                 }
             } else {
                 $results[] = $base + ['status' => 'deleted', 'message' => 'Belum terkirim — data lokal dihapus.'];

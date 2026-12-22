@@ -345,6 +345,7 @@
             <span id="sel_count" class="text-xs text-muted-foreground">0 dipilih</span>
             <x-button id="btn_dry_run" size="sm" variant="outline" disabled>Simulasi (tidak kirim)</x-button>
             <x-button id="btn_push" size="sm" disabled>Kirim ke Accurate</x-button>
+            <x-button id="btn_journal_bulk" size="sm" variant="outline" disabled>Buat Jurnal Terpilih</x-button>
             <x-button id="btn_revalidate" size="sm" variant="outline">Cek ulang mapping</x-button>
             <x-button id="btn_revert" size="sm" variant="destructive" disabled>Revert terpilih</x-button>
         </div>
@@ -437,7 +438,17 @@
                                         <div class="mt-1 text-xs text-muted-foreground">{{ $r->accurate_number }}</div>
                                     @endif
                                 </td>
-                                <td class="px-2 py-2 max-w-[22rem] text-xs text-muted-foreground">{{ $r->message }}</td>
+                                <td class="px-2 py-2 max-w-[22rem] text-xs text-muted-foreground">
+                                    <div>{{ $r->message }}</div>
+                                    @if(in_array($r->status, ['failed', 'reverted'], true))
+                                        <button type="button"
+                                                class="btn-journal mt-1 inline-flex items-center rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent"
+                                                data-id="{{ $r->id }}"
+                                                data-number="{{ $r->sequence_no }}">
+                                            Buat Jurnal
+                                        </button>
+                                    @endif
+                                </td>
                             </tr>
                         @empty
                             <tr><td colspan="9" class="px-2 py-8 text-center text-muted-foreground">Belum ada data pelunasan untuk filter ini.</td></tr>
@@ -479,6 +490,7 @@
                 var REVERT_URL = @json(route('pelunasan-dbm.revert'));
                 var SIMULATE_URL = @json(route('pelunasan-dbm.simulate'));
                 var REVALIDATE_URL = @json(route('pelunasan-dbm.revalidate'));
+                var JOURNAL_BULK_URL = @json(route('pelunasan-dbm.journal-bulk'));
                 var DELETE_URL = @json(route('pelunasan-dbm.delete-range'));
                 var DELETE_UPLOAD_ID = @json($deleteUploadId);
                 var DELETE_BRANCH = @json($branchFilter !== '' ? $branchFilter : null);
@@ -496,6 +508,7 @@
                     document.getElementById('sel_count').textContent = n + ' dipilih';
                     document.getElementById('btn_dry_run').disabled = busy || n === 0;
                     document.getElementById('btn_push').disabled = busy || n === 0;
+                    document.getElementById('btn_journal_bulk').disabled = busy || n === 0;
                     document.getElementById('btn_revert').disabled = busy || n === 0;
                     document.getElementById('btn_revalidate').disabled = busy;
                     document.getElementById('btn_delete_range').disabled = busy;
@@ -572,8 +585,8 @@
                 }
 
                 function appendResult(r, dryRun) {
-                    var color = r.status === 'sent' ? 'text-success'
-                        : r.status === 'reverted' ? 'text-warning'
+                    var color = (r.status === 'sent' || r.status === 'exists') ? 'text-success'
+                        : (r.status === 'reverted' || r.status === 'skipped') ? 'text-warning'
                         : r.status === 'failed' ? 'text-destructive'
                         : r.status === 'ready' ? 'text-info' : 'text-muted-foreground';
                     var div = document.createElement('div');
@@ -769,6 +782,27 @@
                     });
                 });
 
+                document.getElementById('btn_journal_bulk').addEventListener('click', function () {
+                    if (busy) return;
+                    if (!confirm('Buat jurnal umum untuk ' + selected.size + ' baris terpilih?\n\n'
+                        + 'Baris yang tidak memenuhi syarat (bukan DBM, invoice masih ada di Accurate, '
+                        + 'mapping customer kosong, atau sudah Terkirim) akan dilewati otomatis.')) return;
+                    shouldReload = true;
+                    runChunks({
+                        ids: selectedIds(),
+                        url: JOURNAL_BULK_URL,
+                        payload: {},
+                        dryRun: false,
+                        title: 'Membuat jurnal umum…',
+                        doneTitle: 'Hasil Buat Jurnal',
+                        runningText: function (a, b, t) { return 'Memproses ' + a + '–' + b + ' dari ' + t + ' receipt…'; },
+                        summaryText: function (c) {
+                            return (c.sent || 0) + ' dibuat · ' + (c.exists || 0) + ' sudah ada · '
+                                + (c.skipped || 0) + ' dilewati · ' + (c.failed || 0) + ' gagal';
+                        }
+                    });
+                });
+
                 document.getElementById('btn_revert').addEventListener('click', function () {
                     if (busy) return;
                     if (!confirm('Hapus ' + selected.size + ' receipt dari Accurate Online? Invoice terkait kembali Belum Lunas.')) return;
@@ -863,6 +897,205 @@
 
                 document.getElementById('result_modal').addEventListener('close', function () {
                     if (shouldReload) {
+                        window.location.reload();
+                    }
+                });
+            })();
+        </script>
+
+        {{-- Modal jurnal umum pelunasan --}}
+        <dialog id="journal_modal" class="w-full max-w-3xl rounded-lg border border-border bg-card p-0 text-foreground backdrop:bg-black/50">
+            <div class="flex items-center justify-between border-b border-border px-4 py-3">
+                <h3 class="text-base font-semibold">Buat Jurnal Umum <span id="journal_title_number"></span></h3>
+                <button type="button" id="journal_close_x" class="text-muted-foreground hover:text-foreground">✕</button>
+            </div>
+            <div class="max-h-[70vh] overflow-y-auto p-4">
+                <div id="journal_meta" class="mb-3 text-sm text-muted-foreground"></div>
+                <div id="journal_error" class="mb-3 hidden rounded-md border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive"></div>
+                <div id="journal_warnings" class="mb-3 hidden rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-warning"></div>
+                <div id="journal_lines"></div>
+            </div>
+            <div class="flex justify-end gap-2 border-t border-border px-4 py-3">
+                <x-button type="button" variant="outline" size="sm" id="journal_close_btn">Tutup</x-button>
+                <x-button type="button" size="sm" id="journal_confirm_btn" disabled>Buat Jurnal</x-button>
+            </div>
+        </dialog>
+
+        <script>
+            (function () {
+                var CSRF = @json(csrf_token());
+                var PREVIEW_URL = @json(route('pelunasan-dbm.journal-preview'));
+                var STORE_URL = @json(route('pelunasan-dbm.journal'));
+                var modal = document.getElementById('journal_modal');
+                if (!modal) return;
+
+                var titleNo = document.getElementById('journal_title_number');
+                var meta = document.getElementById('journal_meta');
+                var errorBox = document.getElementById('journal_error');
+                var warnBox = document.getElementById('journal_warnings');
+                var linesBox = document.getElementById('journal_lines');
+                var confirmBtn = document.getElementById('journal_confirm_btn');
+                var closeX = document.getElementById('journal_close_x');
+                var closeBtn = document.getElementById('journal_close_btn');
+                var currentId = null;
+                var working = false;
+
+                function esc(v) {
+                    return String(v == null ? '' : v)
+                        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                }
+
+                function fmt(v) {
+                    return Number(v || 0).toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+                }
+
+                function post(url, payload) {
+                    return fetch(url, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': CSRF,
+                            'Accept': 'application/json'
+                        },
+                        body: JSON.stringify(payload)
+                    }).then(function (res) {
+                        return res.json().catch(function () { return {}; }).then(function (j) {
+                            if (!res.ok) {
+                                var msg = j.message
+                                    || (j.plan && j.plan.issues && j.plan.issues.join(' '))
+                                    || ('HTTP ' + res.status);
+                                throw new Error(msg);
+                            }
+                            return j;
+                        });
+                    });
+                }
+
+                function showError(msg) {
+                    errorBox.textContent = msg;
+                    errorBox.classList.remove('hidden');
+                }
+
+                function clearError() {
+                    errorBox.textContent = '';
+                    errorBox.classList.add('hidden');
+                }
+
+                function renderPlan(plan) {
+                    titleNo.textContent = plan.number || '';
+                    meta.innerHTML = 'Tanggal <b>' + esc(plan.trans_date || '-') + '</b> · Customer <b>'
+                        + esc(plan.customer_no || '-') + ' ' + esc(plan.customer_name || '') + '</b> · '
+                        + esc(plan.invoices || 0) + ' invoice';
+
+                    var html = '<table class="w-full text-xs"><thead class="text-muted-foreground"><tr>'
+                        + '<th class="text-left font-medium">Akun</th>'
+                        + '<th class="text-left font-medium">Deskripsi</th>'
+                        + '<th class="text-right font-medium">Debit</th>'
+                        + '<th class="text-right font-medium">Kredit</th>'
+                        + '</tr></thead><tbody>';
+                    (plan.lines || []).forEach(function (l) {
+                        html += '<tr class="border-t border-border/40 align-top">'
+                            + '<td class="py-1 whitespace-nowrap">' + esc(l.account_no) + '</td>'
+                            + '<td class="py-1 pr-2">' + esc(l.memo) + '</td>'
+                            + '<td class="py-1 text-right whitespace-nowrap">' + (l.amount_type === 'DEBIT' ? fmt(l.amount) : '') + '</td>'
+                            + '<td class="py-1 text-right whitespace-nowrap">' + (l.amount_type === 'CREDIT' ? fmt(l.amount) : '') + '</td>'
+                            + '</tr>';
+                    });
+                    var totals = plan.totals || {};
+                    html += '<tr class="border-t border-border font-semibold"><td colspan="2" class="py-1 text-right">Total</td>'
+                        + '<td class="py-1 text-right whitespace-nowrap">' + fmt(totals.debit) + '</td>'
+                        + '<td class="py-1 text-right whitespace-nowrap">' + fmt(totals.credit) + '</td></tr>';
+                    html += '</tbody></table>';
+                    linesBox.innerHTML = html;
+
+                    if (plan.warnings && plan.warnings.length) {
+                        warnBox.innerHTML = plan.warnings.map(function (w) {
+                            return '<div>• ' + esc(w) + '</div>';
+                        }).join('');
+                        warnBox.classList.remove('hidden');
+                    } else {
+                        warnBox.innerHTML = '';
+                        warnBox.classList.add('hidden');
+                    }
+
+                    if (plan.issues && plan.issues.length) {
+                        showError(plan.issues.join(' '));
+                        confirmBtn.disabled = true;
+                    } else {
+                        clearError();
+                        confirmBtn.disabled = false;
+                    }
+                }
+
+                function closeModal() {
+                    if (working) return;
+                    modal.close();
+                }
+
+                function openModal(id, number) {
+                    currentId = id;
+                    titleNo.textContent = number || '';
+                    meta.textContent = 'Memuat pratinjau…';
+                    linesBox.innerHTML = '';
+                    warnBox.classList.add('hidden');
+                    warnBox.innerHTML = '';
+                    clearError();
+                    confirmBtn.disabled = true;
+                    confirmBtn.textContent = 'Buat Jurnal';
+                    closeBtn.textContent = 'Tutup';
+                    closeBtn.dataset.reload = '';
+                    modal.showModal();
+
+                    post(PREVIEW_URL, { id: id }).then(function (j) {
+                        if (j && j.plan) renderPlan(j.plan);
+                    }).catch(function (e) {
+                        meta.textContent = '';
+                        showError(e.message || 'Gagal memuat pratinjau.');
+                    });
+                }
+
+                document.querySelectorAll('.btn-journal').forEach(function (btn) {
+                    btn.addEventListener('click', function () {
+                        openModal(parseInt(btn.dataset.id, 10), btn.dataset.number || '');
+                    });
+                });
+
+                closeX.addEventListener('click', closeModal);
+                closeBtn.addEventListener('click', closeModal);
+
+                confirmBtn.addEventListener('click', function () {
+                    if (working || currentId === null) return;
+                    working = true;
+                    confirmBtn.disabled = true;
+                    confirmBtn.textContent = 'Mengirim…';
+                    clearError();
+
+                    post(STORE_URL, { id: currentId }).then(function (j) {
+                        working = false;
+                        confirmBtn.textContent = 'Buat Jurnal';
+                        if (j && j.ok) {
+                            meta.innerHTML = '<span class="font-medium text-success">' + esc(j.message || 'Jurnal berhasil dibuat.') + '</span>'
+                                + (j.accurate_number ? ' · No. ' + esc(j.accurate_number) : '');
+                            closeBtn.textContent = 'Tutup & Muat Ulang';
+                            closeBtn.dataset.reload = '1';
+                        } else {
+                            showError((j && j.message) || 'Gagal membuat jurnal.');
+                            confirmBtn.disabled = false;
+                        }
+                    }).catch(function (e) {
+                        working = false;
+                        confirmBtn.textContent = 'Buat Jurnal';
+                        confirmBtn.disabled = false;
+                        showError(e.message || 'Gagal membuat jurnal.');
+                    });
+                });
+
+                modal.addEventListener('cancel', function (e) {
+                    if (working) e.preventDefault();
+                });
+
+                modal.addEventListener('close', function () {
+                    if (closeBtn.dataset.reload === '1') {
                         window.location.reload();
                     }
                 });
