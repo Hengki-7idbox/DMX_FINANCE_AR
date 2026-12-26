@@ -44,6 +44,17 @@ return [
                 'internal-journal-vouchers' => 'Journal Voucher',
             ],
         ],
+        'external-desktop' => [
+            'label' => 'External Desktop',
+            'pages' => [
+                'external-purchase-orders' => 'Purchase - Order',
+                'external-purchase-receive-items' => 'Purchase - Receive Item',
+                'external-purchase-invoices' => 'Purchase - Invoice',
+                'external-purchase-payments' => 'Purchase - Payment',
+                'external-journal-vouchers' => 'General - Journal Voucher',
+                'external-payments' => 'General - Payment',
+            ],
+        ],
         'penerimaan-barang' => [
             'label' => 'Penerimaan Barang',
             'pages' => [

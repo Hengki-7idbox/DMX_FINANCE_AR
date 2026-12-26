@@ -37,6 +37,7 @@ use App\Http\Controllers\UserController;
 use App\Http\Controllers\SettingController;
 use App\Http\Controllers\OlahDataController;
 use App\Http\Controllers\ReceiveItemController;
+use App\Http\Controllers\ExternalDesktopController;
 
 // Public Routes
 Route::get('/', function () {
@@ -246,6 +247,14 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::post('internal/journal-vouchers/revert', [JournalVoucherController::class, 'revert'])->name('internal-journal-vouchers.revert');
     Route::post('internal/journal-vouchers/refresh', [JournalVoucherController::class, 'refresh'])->name('internal-journal-vouchers.refresh');
     Route::get('internal/journal-vouchers/{voucher}', [JournalVoucherController::class, 'detail'])->name('internal-journal-vouchers.detail');
+
+    // External Desktop (halaman placeholder)
+    Route::get('external-desktop/purchase-orders', [ExternalDesktopController::class, 'purchaseOrder'])->name('external-purchase-orders.index');
+    Route::get('external-desktop/purchase-receive-items', [ExternalDesktopController::class, 'purchaseReceiveItem'])->name('external-purchase-receive-items.index');
+    Route::get('external-desktop/purchase-invoices', [ExternalDesktopController::class, 'purchaseInvoice'])->name('external-purchase-invoices.index');
+    Route::get('external-desktop/purchase-payments', [ExternalDesktopController::class, 'purchasePayment'])->name('external-purchase-payments.index');
+    Route::get('external-desktop/journal-vouchers', [ExternalDesktopController::class, 'journalVoucher'])->name('external-journal-vouchers.index');
+    Route::get('external-desktop/payments', [ExternalDesktopController::class, 'payment'])->name('external-payments.index');
 
     Route::get('payments', [PaymentController::class, 'index'])->name('payments.index');
     Route::post('payments/upload', [PaymentController::class, 'uploadXml'])->name('payments.upload');
