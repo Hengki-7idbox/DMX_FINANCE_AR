@@ -100,6 +100,7 @@ class CoretaxXmlBuilder
             ->groupBy('doc_number');
 
         $returns = SalesReturn::whereIn('invoice_no', $docNumbers)
+            ->orderBy('id')
             ->get()
             ->groupBy('invoice_no');
 
@@ -250,20 +251,63 @@ class CoretaxXmlBuilder
         $nitkuInternal = trim((string) ($internal['nitku'] ?? ''));
         $nitku = $nitkuExternal !== '' ? $nitkuExternal : $nitkuInternal;
 
-        // Qty sisa setelah retur. Baris yang seluruh qty-nya sudah diretur
-        // tidak diexport (menghindari baris qty 0 / DPP negatif).
-        $returnQty = [];
+        // Qty sisa setelah retur. Setiap baris retur hanya mengurangi satu
+        // kali; bila invoice punya beberapa baris item sama (mis. baris
+        // berbayar + bonus), petakan retur ke baris berharga sama lebih dulu
+        // agar qty retur tidak terhitung ganda ke semua baris.
+        $lineRows = [];
+        foreach ($lines->values() as $line) {
+            $lineRows[] = ['line' => $line, 'qty' => (float) $line->qty];
+        }
+
         foreach ($returns as $ret) {
-            $key = (string) $ret->item_no;
-            $returnQty[$key] = ($returnQty[$key] ?? 0) + (float) $ret->quantity;
+            $retQty = (float) $ret->quantity;
+            if ($retQty >= -0.005) {
+                continue;
+            }
+
+            $remaining = -$retQty;
+            $retItem = (string) $ret->item_no;
+
+            $candidates = [];
+            foreach ($lineRows as $index => $row) {
+                if ((string) $row['line']->item_no !== $retItem || $row['qty'] <= 0.005) {
+                    continue;
+                }
+                $candidates[] = $index;
+            }
+
+            if ($candidates === []) {
+                continue;
+            }
+
+            $samePrice = [];
+            foreach ($candidates as $index) {
+                if (abs((float) $lineRows[$index]['line']->unit_price - (float) $ret->unit_price) < 0.005) {
+                    $samePrice[] = $index;
+                }
+            }
+            if ($samePrice !== []) {
+                $candidates = $samePrice;
+            }
+
+            foreach ($candidates as $index) {
+                if ($remaining <= 0.005) {
+                    break;
+                }
+                $take = min($lineRows[$index]['qty'], $remaining);
+                $lineRows[$index]['qty'] -= $take;
+                $remaining -= $take;
+            }
         }
 
         $isExternal = $sourceType === DetailSale::SOURCE_EXTERNAL;
 
         $activeLines = [];
         $totalGross = 0.0;
-        foreach ($lines as $line) {
-            $netQty = (float) $line->qty + ($returnQty[(string) $line->item_no] ?? 0.0);
+        foreach ($lineRows as $row) {
+            $line = $row['line'];
+            $netQty = $row['qty'];
             if ($netQty <= 0.005) {
                 continue;
             }
