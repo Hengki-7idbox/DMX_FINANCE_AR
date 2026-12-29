@@ -20,6 +20,12 @@
                     </svg>
                     Update dari Accurate
                 </x-button>
+                <x-button variant="outline" onclick="openAccuratePush()">
+                    <svg class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                    </svg>
+                    Kirim ke Accurate
+                </x-button>
             @endif
             <x-button href="{{ route('suppliers.create', ['tab' => $tab]) }}">
                 <svg class="h-4 w-4 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -73,6 +79,12 @@
             <table id="suppliers-table" class="w-full caption-bottom text-sm">
                 <thead class="border-b border-border">
                     <tr>
+                        @if($tab === 'external')
+                            <th class="h-10 w-10 px-4 text-left font-medium text-muted-foreground">
+                                <input type="checkbox" id="check_all_suppliers" class="h-4 w-4 rounded border-border"
+                                       onchange="toggleAllSuppliers(this)" title="Pilih semua yang belum ada di Accurate" />
+                            </th>
+                        @endif
                         <th class="h-10 px-4 text-left font-medium text-muted-foreground">Source</th>
                         <th class="h-10 px-4 text-left font-medium text-muted-foreground">Kategori</th>
                         <th class="h-10 px-4 text-left font-medium text-muted-foreground">Kode</th>
@@ -81,12 +93,40 @@
                         <th class="h-10 px-4 text-left font-medium text-muted-foreground">Termin</th>
                         <th class="h-10 px-4 text-left font-medium text-muted-foreground">Saldo</th>
                         <th class="h-10 px-4 text-left font-medium text-muted-foreground">Status</th>
+                        @if($tab === 'external')
+                            <th class="h-10 px-4 text-left font-medium text-muted-foreground">Accurate</th>
+                        @endif
                         <th class="h-10 px-4 text-left font-medium text-muted-foreground">Aksi</th>
                     </tr>
                 </thead>
                 <tbody>
                     @foreach($suppliers as $supplier)
+                        @php
+                            $syncStatus = $supplier->accurate_id !== null
+                                ? 'sent'
+                                : ($supplier->accurate_sync_status === 'failed' ? 'failed' : 'pending');
+                            $syncBadge = match ($syncStatus) {
+                                'sent' => 'success',
+                                'failed' => 'danger',
+                                default => 'secondary',
+                            };
+                            $syncLabel = match ($syncStatus) {
+                                'sent' => 'Terkirim',
+                                'failed' => 'Gagal',
+                                default => 'Belum di Accurate',
+                            };
+                        @endphp
                         <tr class="border-b border-border transition-colors hover:bg-accent/50">
+                            @if($tab === 'external')
+                                <td class="p-4">
+                                    <input type="checkbox"
+                                           class="supplier-check h-4 w-4 rounded border-border"
+                                           value="{{ $supplier->id }}"
+                                           data-can-push="{{ $supplier->canPushToAccurate() ? '1' : '0' }}"
+                                           data-code="{{ $supplier->supplier_code }}"
+                                           @disabled(! $supplier->canPushToAccurate()) />
+                                </td>
+                            @endif
                             <td class="p-4">
                                 <x-badge :type="$supplier->source_type === 'external' ? 'info' : 'warning'">
                                     {{ strtoupper($supplier->source_type) }}
@@ -117,8 +157,27 @@
                                     {{ $supplier->status }}
                                 </x-badge>
                             </td>
+                            @if($tab === 'external')
+                                <td class="p-4">
+                                    <x-badge :type="$syncBadge">{{ $syncLabel }}</x-badge>
+                                    @if($syncStatus === 'failed' && $supplier->accurate_sync_message)
+                                        <div class="mt-1 max-w-[220px] truncate text-xs text-destructive"
+                                             title="{{ $supplier->accurate_sync_message }}">
+                                            {{ $supplier->accurate_sync_message }}
+                                        </div>
+                                    @endif
+                                </td>
+                            @endif
                             <td class="p-4">
                                 <div class="flex items-center gap-2">
+                                    @if($tab === 'external' && $supplier->canPushToAccurate())
+                                        <button type="button"
+                                                class="rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent"
+                                                onclick="openAccuratePush([{{ $supplier->id }}])"
+                                                title="Kirim ke Accurate Online">
+                                            Kirim
+                                        </button>
+                                    @endif
                                     <x-button href="{{ route('suppliers.show', ['supplier' => $supplier, 'tab' => $tab]) }}" variant="ghost" size="icon">
                                         <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
@@ -252,6 +311,90 @@
         </div>
         <form method="dialog" class="modal-backdrop"><button>close</button></form>
     </dialog>
+
+    {{-- Push ke Accurate Modal (hanya tab External) --}}
+    <dialog id="push_modal" class="modal">
+        <div class="modal-box max-w-2xl">
+            <h3 class="font-bold text-lg text-foreground">Kirim Supplier External ke Accurate Online</h3>
+
+            <div id="push_step_intro">
+                <p class="py-2 text-sm text-muted-foreground">
+                    <strong id="push_intro_count" class="text-foreground">0</strong> vendor akan dikirim ke Accurate Online.
+                    Vendor yang sudah ada (kode vendor sama) akan dilewati dan ID Accurate-nya disimpan ke lokal.
+                </p>
+                <p class="pb-2 text-xs text-tertiary">
+                    Vendor baru dibuat memakai data dari aplikasi ini. Pastikan data vendor sudah benar sebelum mengirim.
+                </p>
+                <div class="modal-action">
+                    <button type="button" class="btn btn-primary" id="push_start_btn" onclick="startAccuratePush()">Kirim</button>
+                    <button type="button" class="btn btn-ghost" onclick="closeSupplierModal('push')">Batal</button>
+                </div>
+            </div>
+
+            <div id="push_step_progress" class="hidden">
+                <div class="flex items-center justify-between text-sm text-muted-foreground">
+                    <span id="push_phase">Menyiapkan...</span>
+                    <span id="push_percent" class="font-medium text-foreground">0%</span>
+                </div>
+                <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-accent">
+                    <div id="push_bar" class="h-full w-0 rounded-full bg-primary transition-all duration-150"></div>
+                </div>
+                <p class="mt-2 text-xs text-tertiary">
+                    Jangan tutup jendela ini sampai proses selesai.
+                </p>
+                <div class="mt-4 grid grid-cols-3 gap-2 text-center">
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Terkirim</div>
+                        <div id="push_count_pushed" class="text-lg font-semibold text-success">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Sudah Ada / Dilewati</div>
+                        <div id="push_count_exists" class="text-lg font-semibold text-muted-foreground">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Gagal</div>
+                        <div id="push_count_failed" class="text-lg font-semibold text-destructive">0</div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="push_step_result" class="hidden">
+                <div id="push_result_alert" class="mt-2 rounded-lg border p-3 text-sm"></div>
+                <div class="mt-3 grid grid-cols-3 gap-2 text-center">
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Terkirim</div>
+                        <div id="push_result_pushed" class="text-lg font-semibold text-success">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Sudah Ada / Dilewati</div>
+                        <div id="push_result_exists" class="text-lg font-semibold text-muted-foreground">0</div>
+                    </div>
+                    <div class="rounded-lg border border-border p-2">
+                        <div class="text-xs text-muted-foreground">Gagal</div>
+                        <div id="push_result_failed" class="text-lg font-semibold text-destructive">0</div>
+                    </div>
+                </div>
+                <div id="push_result_errors_wrap" class="mt-3 hidden rounded-lg border border-warning/30 bg-warning/10 p-3">
+                    <p class="text-sm font-medium text-foreground">Detail</p>
+                    <ul id="push_result_errors" class="mt-1 max-h-40 list-disc space-y-1 overflow-auto pl-4 text-xs text-muted-foreground"></ul>
+                </div>
+                <div class="modal-action">
+                    <button type="button" class="btn btn-primary" onclick="window.location.reload()">Muat ulang data</button>
+                    <button type="button" class="btn btn-ghost" onclick="closeSupplierModal('push')">Tutup</button>
+                </div>
+            </div>
+
+            <div id="push_step_error" class="hidden">
+                <div class="mt-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+                    <p id="push_error_text"></p>
+                </div>
+                <div class="modal-action">
+                    <button type="button" class="btn btn-ghost" onclick="closeSupplierModal('push')">Tutup</button>
+                </div>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button>close</button></form>
+    </dialog>
     @endif
 
     {{-- Clear Data Modal --}}
@@ -298,6 +441,9 @@
             $('#suppliers-table').DataTable({
                 pageLength: 25,
                 order: [],
+                @if($tab === 'external')
+                columnDefs: [{ targets: 0, orderable: false }],
+                @endif
                 layout: {
                     topStart: 'search',
                     topEnd: 'pageLength',
@@ -358,6 +504,12 @@
             busy: false
         };
 
+        var PUSH = {
+            url: @json(route('suppliers.push-accurate')),
+            ids: [],
+            busy: false
+        };
+
         function supplierCsrf() {
             var meta = document.querySelector('meta[name="csrf-token"]');
 
@@ -394,6 +546,10 @@
             if (prefix === 'sync') {
                 var intro = document.getElementById('sync_step_intro');
                 if (intro) intro.classList.toggle('hidden', step !== 'intro');
+            }
+            if (prefix === 'push') {
+                var pushIntro = document.getElementById('push_step_intro');
+                if (pushIntro) pushIntro.classList.toggle('hidden', step !== 'intro');
             }
         }
 
@@ -452,6 +608,11 @@
             if (kind === 'sync') {
                 if (SYNC.busy) return;
                 supplierModal('sync_modal').close();
+                return;
+            }
+            if (kind === 'push') {
+                if (PUSH.busy) return;
+                supplierModal('push_modal').close();
                 return;
             }
 
@@ -706,6 +867,162 @@
             }
         }
 
+        function toggleAllSuppliers(master) {
+            document.querySelectorAll('.supplier-check[data-can-push="1"]').forEach(function (checkbox) {
+                checkbox.checked = !!(master && master.checked);
+            });
+        }
+
+        function selectedPushIds() {
+            var ids = [];
+            document.querySelectorAll('.supplier-check[data-can-push="1"]:checked').forEach(function (checkbox) {
+                var id = Number(checkbox.value);
+                if (id > 0) ids.push(id);
+            });
+
+            return ids;
+        }
+
+        function setPushProgress(percent, phase) {
+            percent = Math.max(0, Math.min(100, Math.round(percent)));
+            var bar = document.getElementById('push_bar');
+            var label = document.getElementById('push_percent');
+            var phaseEl = document.getElementById('push_phase');
+
+            if (bar) bar.style.width = percent + '%';
+            if (label) label.textContent = percent + '%';
+            if (phaseEl && phase) phaseEl.textContent = phase;
+        }
+
+        function setPushCounts(counts) {
+            counts = counts || {};
+            ['pushed', 'exists', 'failed'].forEach(function (key) {
+                var el = document.getElementById('push_count_' + key);
+                if (el) el.textContent = counts[key] || 0;
+            });
+        }
+
+        function openAccuratePush(ids) {
+            var explicit = Array.isArray(ids) && ids.length > 0;
+            var target = explicit ? ids.map(Number) : selectedPushIds();
+
+            if (!explicit && target.length === 0) {
+                target = Array.from(document.querySelectorAll('.supplier-check[data-can-push="1"]')).map(function (checkbox) {
+                    return Number(checkbox.value);
+                });
+            }
+
+            PUSH.ids = target.filter(function (id) { return id > 0; });
+            PUSH.busy = false;
+
+            var errorsWrap = document.getElementById('push_result_errors_wrap');
+            var errorsList = document.getElementById('push_result_errors');
+            if (errorsWrap) errorsWrap.classList.add('hidden');
+            if (errorsList) errorsList.innerHTML = '';
+            setPushCounts({});
+            setPushProgress(0, 'Menyiapkan...');
+
+            if (PUSH.ids.length === 0) {
+                var errorEl = document.getElementById('push_error_text');
+                if (errorEl) errorEl.textContent = 'Tidak ada vendor External yang belum ada di Accurate Online.';
+                showStep('push', 'error');
+                supplierModal('push_modal').showModal();
+                return;
+            }
+
+            var countEl = document.getElementById('push_intro_count');
+            if (countEl) countEl.textContent = PUSH.ids.length;
+            showStep('push', 'intro');
+            supplierModal('push_modal').showModal();
+        }
+
+        async function startAccuratePush() {
+            if (PUSH.busy || PUSH.ids.length === 0) return;
+
+            PUSH.busy = true;
+            var backdrop = document.querySelector('#push_modal > form.modal-backdrop');
+            if (backdrop) backdrop.style.display = 'none';
+
+            showStep('push', 'progress');
+            setPushProgress(2, 'Mengirim 0 / ' + PUSH.ids.length + ' vendor...');
+
+            var totals = { pushed: 0, exists: 0, skipped: 0, failed: 0 };
+            var errors = [];
+
+            try {
+                for (var i = 0; i < PUSH.ids.length; i += 10) {
+                    var chunk = PUSH.ids.slice(i, i + 10);
+                    var res = await postJson(PUSH.url, { ids: chunk });
+
+                    totals.pushed += Number(res.pushed || 0);
+                    totals.exists += Number(res.exists || 0);
+                    totals.skipped += Number(res.skipped || 0);
+                    totals.failed += Number(res.failed || 0);
+
+                    var results = res.results || [];
+                    results.forEach(function (row) {
+                        if (!row.ok) {
+                            errors.push((row.code || ('ID ' + row.id)) + ': ' + (row.message || 'Gagal'));
+                        }
+                    });
+                    if (results.length === 0) {
+                        (res.warnings || []).forEach(function (warning) { errors.push(warning); });
+                    }
+
+                    setPushCounts(totals);
+                    var attempted = Math.min(PUSH.ids.length, i + chunk.length);
+                    setPushProgress(
+                        5 + (attempted / PUSH.ids.length) * 93,
+                        'Mengirim ' + attempted + ' / ' + PUSH.ids.length + ' vendor...'
+                    );
+                }
+
+                var existsTotal = totals.exists + totals.skipped;
+                var alertEl = document.getElementById('push_result_alert');
+                if (alertEl) {
+                    if (totals.failed > 0) {
+                        alertEl.className = 'mt-2 rounded-lg border p-3 text-sm bg-warning/10 text-warning border-warning/30';
+                    } else if (totals.pushed > 0) {
+                        alertEl.className = 'mt-2 rounded-lg border p-3 text-sm bg-success/10 text-success border-success/30';
+                    } else {
+                        alertEl.className = 'mt-2 rounded-lg border p-3 text-sm bg-info/10 text-info border-info/30';
+                    }
+                    alertEl.textContent = 'Selesai: ' + totals.pushed + ' dikirim, '
+                        + existsTotal + ' sudah ada/dilewati, ' + totals.failed + ' gagal.';
+                }
+
+                var resultCounts = { pushed: totals.pushed, exists: existsTotal, failed: totals.failed };
+                Object.keys(resultCounts).forEach(function (key) {
+                    var el = document.getElementById('push_result_' + key);
+                    if (el) el.textContent = resultCounts[key];
+                });
+
+                var errorsWrap = document.getElementById('push_result_errors_wrap');
+                var errorsList = document.getElementById('push_result_errors');
+                if (errorsList) errorsList.innerHTML = '';
+                if (errors.length > 0 && errorsWrap && errorsList) {
+                    errors.forEach(function (message) {
+                        var li = document.createElement('li');
+                        li.textContent = message;
+                        errorsList.appendChild(li);
+                    });
+                    errorsWrap.classList.remove('hidden');
+                } else if (errorsWrap) {
+                    errorsWrap.classList.add('hidden');
+                }
+
+                setPushProgress(100, 'Selesai');
+                showStep('push', 'result');
+            } catch (error) {
+                var errorEl = document.getElementById('push_error_text');
+                if (errorEl) errorEl.textContent = error && error.message ? error.message : 'Gagal mengirim vendor ke Accurate.';
+                showStep('push', 'error');
+            } finally {
+                PUSH.busy = false;
+                if (backdrop) backdrop.style.display = '';
+            }
+        }
+
         document.addEventListener('DOMContentLoaded', function () {
             ['xml', 'excel'].forEach(function (kind) {
                 var modal = document.getElementById('import_' + kind + '_modal');
@@ -721,6 +1038,13 @@
             if (syncModal) {
                 syncModal.addEventListener('cancel', function (event) {
                     if (SYNC.busy) event.preventDefault();
+                });
+            }
+
+            var pushModal = document.getElementById('push_modal');
+            if (pushModal) {
+                pushModal.addEventListener('cancel', function (event) {
+                    if (PUSH.busy) event.preventDefault();
                 });
             }
         });

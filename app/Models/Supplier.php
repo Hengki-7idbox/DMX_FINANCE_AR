@@ -16,6 +16,9 @@ class Supplier extends Model
     protected $fillable = [
         'source_type',
         'accurate_id',
+        'accurate_sync_status',
+        'accurate_sync_message',
+        'accurate_synced_at',
         'supplier_code',
         'supplier_name',
         'category',
@@ -52,6 +55,7 @@ class Supplier extends Model
 
     protected $casts = [
         'accurate_id' => 'integer',
+        'accurate_synced_at' => 'datetime',
         'balance' => 'decimal:2',
         'balance_date' => 'date',
         'use_bill_number' => 'boolean',
@@ -61,5 +65,15 @@ class Supplier extends Model
     public function paymentTerm()
     {
         return $this->belongsTo(PaymentTerm::class);
+    }
+
+    public function isSyncedToAccurate(): bool
+    {
+        return $this->accurate_id !== null || $this->accurate_sync_status === 'sent';
+    }
+
+    public function canPushToAccurate(): bool
+    {
+        return $this->source_type === self::SOURCE_EXTERNAL && ! $this->isSyncedToAccurate();
     }
 }

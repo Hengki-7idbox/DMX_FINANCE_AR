@@ -9,6 +9,7 @@ use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\SupplierXmlImportController;
 use App\Http\Controllers\SupplierExcelImportController;
 use App\Http\Controllers\SupplierAccurateSyncController;
+use App\Http\Controllers\SupplierAccuratePushController;
 use App\Http\Controllers\PaymentTermController;
 use App\Http\Controllers\BankAccountController;
 use App\Http\Controllers\RecapSaleController;
@@ -38,6 +39,7 @@ use App\Http\Controllers\SettingController;
 use App\Http\Controllers\OlahDataController;
 use App\Http\Controllers\ReceiveItemController;
 use App\Http\Controllers\ExternalDesktopController;
+use App\Http\Controllers\ExternalReceiveItemController;
 
 // Public Routes
 Route::get('/', function () {
@@ -71,6 +73,8 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::post('suppliers/sync-accurate/init', [SupplierAccurateSyncController::class, 'init'])->name('suppliers.sync-accurate.init');
     Route::post('suppliers/sync-accurate/chunk', [SupplierAccurateSyncController::class, 'chunk'])->name('suppliers.sync-accurate.chunk');
     Route::post('suppliers/sync-accurate/finish', [SupplierAccurateSyncController::class, 'finish'])->name('suppliers.sync-accurate.finish');
+    Route::post('suppliers/push-accurate', [SupplierAccuratePushController::class, 'push'])->name('suppliers.push-accurate');
+    Route::post('suppliers/{supplier}/push-accurate', [SupplierAccuratePushController::class, 'pushOne'])->name('suppliers.push-accurate.one');
     Route::delete('suppliers/clear', [SupplierController::class, 'clear'])->name('suppliers.clear');
     Route::resource('suppliers', SupplierController::class);
     Route::resource('customer-groups', CustomerGroupController::class);
@@ -248,9 +252,18 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::post('internal/journal-vouchers/refresh', [JournalVoucherController::class, 'refresh'])->name('internal-journal-vouchers.refresh');
     Route::get('internal/journal-vouchers/{voucher}', [JournalVoucherController::class, 'detail'])->name('internal-journal-vouchers.detail');
 
-    // External Desktop (halaman placeholder)
+    // External Desktop
     Route::get('external-desktop/purchase-orders', [ExternalDesktopController::class, 'purchaseOrder'])->name('external-purchase-orders.index');
-    Route::get('external-desktop/purchase-receive-items', [ExternalDesktopController::class, 'purchaseReceiveItem'])->name('external-purchase-receive-items.index');
+    Route::prefix('external-desktop/purchase-receive-items')->name('external-purchase-receive-items.')->group(function () {
+        Route::get('/', [ExternalReceiveItemController::class, 'index'])->name('index');
+        Route::post('upload', [ExternalReceiveItemController::class, 'upload'])->name('upload');
+        Route::post('submit', [ExternalReceiveItemController::class, 'submit'])->name('submit');
+        Route::post('compare-bulk', [ExternalReceiveItemController::class, 'compareBulk'])->name('compare-bulk');
+        Route::post('delete-bulk', [ExternalReceiveItemController::class, 'destroyBulk'])->name('destroy-bulk');
+        Route::post('{item}/compare', [ExternalReceiveItemController::class, 'compare'])->name('compare');
+        Route::get('{item}/detail', [ExternalReceiveItemController::class, 'detail'])->name('detail');
+        Route::delete('{item}', [ExternalReceiveItemController::class, 'destroy'])->name('destroy');
+    });
     Route::get('external-desktop/purchase-invoices', [ExternalDesktopController::class, 'purchaseInvoice'])->name('external-purchase-invoices.index');
     Route::get('external-desktop/purchase-payments', [ExternalDesktopController::class, 'purchasePayment'])->name('external-purchase-payments.index');
     Route::get('external-desktop/journal-vouchers', [ExternalDesktopController::class, 'journalVoucher'])->name('external-journal-vouchers.index');
