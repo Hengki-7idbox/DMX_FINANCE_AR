@@ -257,10 +257,38 @@ class SpecialMorowaliTest extends TestCase
         $pdf->assertOk();
         $this->assertStringContainsString('application/pdf', (string) $pdf->headers->get('Content-Type'));
         $this->assertStringContainsString('%PDF', $pdf->getContent());
+        $this->assertSame(2, preg_match_all('/\/Type\s*\/Page[^s]/', $pdf->getContent()));
 
         $excel = $this->get(route('tax.special-morowali.excel', $invoice));
         $excel->assertOk();
         $this->assertStringContainsString('spreadsheetml', (string) $excel->headers->get('Content-Type'));
+    }
+
+    public function test_xml_button_is_disabled_for_draft_and_enabled_after_approved(): void
+    {
+        $this->actingAsSuperAdmin();
+
+        $this->post(route('tax.special-morowali.store'), $this->payload())->assertRedirect();
+        $invoice = SpecialMorowaliInvoice::query()->firstOrFail();
+
+        $editUrl = route('tax.special-morowali.edit', $invoice);
+        $xmlUrl = route('tax.special-morowali.xml', $invoice);
+
+        $draftHtml = $this->get($editUrl)->assertOk()->getContent();
+        $this->assertStringContainsString('XML Coretax', $draftHtml);
+        $this->assertStringNotContainsString('href="' . $xmlUrl . '"', $draftHtml);
+        $this->assertMatchesRegularExpression('/<button[^>]*disabled[^>]*title="XML tersedia setelah invoice Approved"[^>]*>\s*XML Coretax\s*<\/button>/s', $draftHtml);
+
+        // Akses langsung saat draft tidak boleh menghasilkan file XML.
+        $draftXml = $this->get($xmlUrl);
+        $draftXml->assertRedirect($editUrl);
+        $draftXml->assertSessionHas('error');
+        $this->assertStringNotContainsString('TaxInvoiceBulk', (string) $draftXml->getContent());
+
+        $this->post(route('tax.special-morowali.approve', $invoice))->assertRedirect();
+
+        $approvedHtml = $this->get($editUrl)->assertOk()->getContent();
+        $this->assertStringContainsString('href="' . $xmlUrl . '"', $approvedHtml);
     }
 
     public function test_tax_status_code_defaults_validation_and_masked_nsfp(): void

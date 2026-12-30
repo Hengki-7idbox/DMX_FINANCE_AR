@@ -30,7 +30,11 @@
             @if($isEdit)
                 <x-button variant="outline" href="{{ route('tax.special-morowali.mockup', $invoice) }}" target="_blank">View Mockup</x-button>
                 <x-button variant="outline" href="{{ route('tax.special-morowali.pdf', $invoice) }}">Download PDF</x-button>
-                <x-button variant="outline" href="{{ route('tax.special-morowali.xml', $invoice) }}" title="{{ $locked ? 'Download XML Coretax' : 'XML tersedia setelah invoice Approved' }}">XML Coretax</x-button>
+                @if($locked)
+                    <x-button variant="outline" href="{{ route('tax.special-morowali.xml', $invoice) }}" title="Download XML Coretax">XML Coretax</x-button>
+                @else
+                    <x-button variant="outline" disabled title="XML tersedia setelah invoice Approved">XML Coretax</x-button>
+                @endif
                 <x-button variant="outline" href="{{ route('tax.special-morowali.excel', $invoice) }}">Download Excel</x-button>
                 @if($locked)
                     <form method="POST" action="{{ route('tax.special-morowali.reopen', $invoice) }}" class="inline" onsubmit="return confirm('Buka kembali invoice ke Draft? XML akan dinonaktifkan sampai di-Approved ulang.');">

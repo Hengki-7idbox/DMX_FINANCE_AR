@@ -7,8 +7,8 @@ use App\Models\MappingProduct;
 use App\Models\MappingUnit;
 use App\Models\SpecialMorowaliInvoice;
 use App\Services\SpecialMorowaliInvoiceService;
+use App\Services\SpecialMorowaliPdfRenderer;
 use App\Services\SpecialMorowaliXmlBuilder;
-use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -17,8 +17,10 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class SpecialMorowaliController extends Controller
 {
-    public function __construct(private readonly SpecialMorowaliInvoiceService $service)
-    {
+    public function __construct(
+        private readonly SpecialMorowaliInvoiceService $service,
+        private readonly SpecialMorowaliPdfRenderer $pdfRenderer,
+    ) {
     }
 
     public function index(Request $request)
@@ -174,12 +176,14 @@ class SpecialMorowaliController extends Controller
     public function pdf(SpecialMorowaliInvoice $invoice)
     {
         $invoice->load('items');
-        $pdf = Pdf::loadView('tax.special-morowali.pdf', compact('invoice'))
-            ->setPaper('A4', 'portrait');
+        $pdf = $this->pdfRenderer->render($invoice);
 
         $safeNo = preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) $invoice->invoice_no) ?: $invoice->id;
 
-        return $pdf->download('Faktur-Pajak-' . $safeNo . '.pdf');
+        return response($pdf, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="Faktur-Pajak-' . $safeNo . '.pdf"',
+        ]);
     }
 
     public function excel(SpecialMorowaliInvoice $invoice)
