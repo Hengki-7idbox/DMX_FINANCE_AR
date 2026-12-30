@@ -179,6 +179,7 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
         Route::delete('{invoice}', [SpecialMorowaliController::class, 'destroy'])->name('destroy');
         Route::post('{invoice}/approve', [SpecialMorowaliController::class, 'approve'])->name('approve');
         Route::post('{invoice}/reopen', [SpecialMorowaliController::class, 'reopen'])->name('reopen');
+        Route::post('{invoice}/nsfp', [SpecialMorowaliController::class, 'updateSerial'])->name('nsfp');
         Route::get('{invoice}/mockup', [SpecialMorowaliController::class, 'mockup'])->name('mockup');
         Route::get('{invoice}/pdf', [SpecialMorowaliController::class, 'pdf'])->name('pdf');
         Route::get('{invoice}/excel', [SpecialMorowaliController::class, 'excel'])->name('excel');

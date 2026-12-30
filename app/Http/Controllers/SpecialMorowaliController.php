@@ -144,6 +144,26 @@ class SpecialMorowaliController extends Controller
             ->with('success', 'Invoice dibuka kembali ke Draft. XML dinonaktifkan sampai di-Approved ulang.');
     }
 
+    public function updateSerial(Request $request, SpecialMorowaliInvoice $invoice)
+    {
+        if (! $invoice->isApproved()) {
+            return back()->with('error', 'Nomor seri faktur pajak hanya bisa disimpan untuk invoice yang sudah Approved.');
+        }
+
+        $data = $request->validate([
+            'tax_invoice_serial' => ['required', 'string', 'regex:/^\d{17}$/'],
+        ], [
+            'tax_invoice_serial.required' => 'Nomor Seri Faktur Pajak wajib diisi.',
+            'tax_invoice_serial.regex' => 'Nomor Seri Faktur Pajak harus tepat 17 digit angka.',
+        ]);
+
+        $this->service->saveTaxInvoiceSerial($invoice, $data['tax_invoice_serial']);
+
+        return redirect()
+            ->route('tax.special-morowali.edit', $invoice)
+            ->with('success', 'Nomor Seri Faktur Pajak berhasil disimpan. Tampilan mockup tetap dimasking.');
+    }
+
     public function mockup(SpecialMorowaliInvoice $invoice)
     {
         $invoice->load('items');
@@ -278,6 +298,8 @@ class SpecialMorowaliController extends Controller
             'seller_tin' => ['nullable', 'string', 'max:30'],
             'seller_nitku' => ['nullable', 'string', 'max:30'],
             'trx_code' => ['required', Rule::in(['01', '04', '08'])],
+            'tax_status_code' => ['required', 'string', 'size:2', 'regex:/^\d{2}$/'],
+            'tax_invoice_serial' => ['nullable', 'string', 'regex:/^\d{17}$/'],
             'vat_rate' => ['required', 'numeric', 'min:0', 'max:100'],
             'down_payment' => ['nullable', 'numeric', 'min:0'],
             'facility_note' => ['nullable', 'string', 'max:500'],
@@ -297,6 +319,11 @@ class SpecialMorowaliController extends Controller
             'items.*.unit_price' => ['required', 'numeric', 'min:0'],
             'items.*.discount' => ['nullable', 'numeric', 'min:0'],
             'items.*.ppnbm_rate' => ['nullable', 'numeric', 'min:0', 'max:100'],
+        ], [
+            'tax_status_code.required' => 'Kode Status Faktur Pajak wajib diisi.',
+            'tax_status_code.size' => 'Kode Status Faktur Pajak harus tepat 2 digit.',
+            'tax_status_code.regex' => 'Kode Status Faktur Pajak hanya boleh berisi angka.',
+            'tax_invoice_serial.regex' => 'Nomor Seri Faktur Pajak harus tepat 17 digit angka.',
         ]);
     }
 }

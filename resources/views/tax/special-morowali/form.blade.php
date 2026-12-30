@@ -144,6 +144,14 @@
                             <option value="08" @selected($fieldValue('trx_code', '01') === '08')>08 — Dibebaskan (PP 49/2022)</option>
                         </select>
                     </label>
+                    <label>Kode Status Faktur Pajak *
+                        <input name="tax_status_code" id="tax_status_code" value="{{ $fieldValue('tax_status_code', '00') }}" placeholder="00" maxlength="2" inputmode="numeric" pattern="\d{2}" title="Tepat 2 digit angka (00 = normal, 01 = pengganti pertama)" oninput="this.value=this.value.replace(/\D/g,'').slice(0,2)" {{ $disabledAttr }} required>
+                    </label>
+                    @unless($locked)
+                        <label>Nomor Seri Faktur Pajak (NSFP)
+                            <input name="tax_invoice_serial" value="{{ $fieldValue('tax_invoice_serial') }}" placeholder="17 digit, mis. 08012600558508284" maxlength="17" inputmode="numeric" pattern="\d{17}" title="Tepat 17 digit angka, opsional saat draft" oninput="this.value=this.value.replace(/\D/g,'').slice(0,17)" {{ $disabledAttr }}>
+                        </label>
+                    @endunless
                     <label>Tarif PPN (%) *
                         <input type="number" step="0.01" min="0" max="100" name="vat_rate" id="vat_rate" value="{{ $fieldValue('vat_rate', $defaults['vat_rate'] ?? 12) }}" {{ $disabledAttr }} required>
                     </label>
@@ -270,6 +278,28 @@
                 </div>
             </div>
         </form>
+
+        @if($locked)
+            <section class="card">
+                <h2>Nomor Seri Faktur Pajak (NSFP)</h2>
+                <p style="margin:0 0 10px;color:var(--mute);font-size:13px">
+                    Invoice sudah Approved dan data terkunci. Marketing tetap dapat menyimpan Nomor Seri Faktur Pajak asli di sini.
+                    Nomor seri asli disimpan untuk integrasi Coretax; tampilan mockup/PDF tetap menampilkan versi masking
+                    <strong>{{ $invoice->maskedTaxInvoiceNumber() }}</strong>.
+                </p>
+                <form method="POST" action="{{ route('tax.special-morowali.nsfp', $invoice) }}">
+                    @csrf
+                    <div class="grid">
+                        <label>Nomor Seri Faktur Pajak (17 digit) *
+                            <input name="tax_invoice_serial" value="{{ old('tax_invoice_serial', $invoice->tax_invoice_serial) }}" placeholder="Contoh: 08012600558508284" maxlength="17" inputmode="numeric" pattern="\d{17}" title="Tepat 17 digit angka" oninput="this.value=this.value.replace(/\D/g,'').slice(0,17)" required>
+                        </label>
+                    </div>
+                    <div class="actions">
+                        <button type="submit" class="pri">Simpan Nomor Seri</button>
+                    </div>
+                </form>
+            </section>
+        @endif
 
         <dialog id="modal" aria-labelledby="m_title">
             <form id="item_form" novalidate>

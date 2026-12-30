@@ -12,14 +12,15 @@
     $year = $date?->year;
     $fmt = fn ($v) => number_format((float) $v, 2, ',', '.');
     $fmtQty = fn ($v) => number_format((float) $v, 2, ',', '.');
+
     $allItems = $invoice->items->values()->all();
     $totalItems = count($allItems);
     $firstChunk = array_slice($allItems, 0, min(9, $totalItems));
     $rest = array_slice($allItems, min(9, $totalItems));
     $pages = [];
-    while (count($rest) > 9) {
-        $pages[] = ['items' => array_slice($rest, 0, 14), 'final' => false];
-        $rest = array_slice($rest, 14);
+    while (count($rest) > 10) {
+        $pages[] = ['items' => array_slice($rest, 0, 10), 'final' => false];
+        $rest = array_slice($rest, 10);
     }
     $pages[] = ['items' => $rest, 'final' => true];
     $totalPages = 1 + count($pages);
@@ -29,23 +30,25 @@
         $pageOffsets[$offsetKey] = $runningOffset;
         $runningOffset += count($offsetPage['items']);
     }
+
     $buyerTin = preg_replace('/\D+/', '', (string) $invoice->buyer_tin);
     $sellerTin = preg_replace('/\D+/', '', (string) $invoice->seller_tin);
     $buyerNitku = trim((string) $invoice->buyer_nitku);
     $sellerNitku = trim((string) $invoice->seller_nitku) ?: ($sellerTin !== '' ? $sellerTin . '000000' : '');
     $isKtp = $invoice->buyer_id_type === 'National ID';
+    $maskedNsfp = $invoice->maskedTaxInvoiceNumber();
     $footerNote = $approved
         ? 'APPROVED internal. Belum diupload ke Coretax dan bukan Faktur Pajak yang sah.'
         : 'MOCKUP untuk persetujuan pembeli. Belum diupload ke Coretax dan bukan Faktur Pajak yang sah.';
     $itemRow = function ($item, int $no) use ($fmt, $fmtQty) {
         $unit = trim((string) ($item->unit_label ?: $item->unit_core_tax));
-        return '<tr class="item">'
+        return '<tr class="item-row">'
             . '<td class="c">' . $no . '</td>'
             . '<td class="c">' . e($item->item_code ?: '000000') . '</td>'
-            . '<td>' . e($item->item_name)
-            . '<br>Rp ' . $fmt($item->unit_price) . ' x ' . $fmtQty($item->qty) . ' ' . e($unit)
-            . '<br>Potongan Harga = Rp ' . $fmt($item->discount)
-            . '<br>PPnBM (' . $fmt($item->ppnbm_rate) . '%) = Rp ' . $fmt($item->ppnbm) . '</td>'
+            . '<td><div class="item-name">' . e($item->item_name) . '</div>'
+            . '<div class="item-detail">Rp ' . $fmt($item->unit_price) . ' x ' . $fmtQty($item->qty) . ' ' . e($unit) . '<br>'
+            . 'Potongan Harga = Rp ' . $fmt($item->discount) . '<br>'
+            . 'PPnBM (' . $fmt($item->ppnbm_rate) . '%) = Rp ' . $fmt($item->ppnbm) . '</div></td>'
             . '<td class="r">' . $fmt($item->line_total) . '</td>'
             . '</tr>';
     };
@@ -54,145 +57,305 @@
 <html lang="id">
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $approved ? 'APPROVED' : 'MOCKUP' }} Faktur Pajak {{ $invoice->invoice_no }}</title>
     <style>
-        @page { size: A4; margin: 0; }
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font: 10pt/12.2pt Arial, "Liberation Sans", Helvetica, sans-serif; color: #000; background: #777; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        .page { position: relative; width: 595.28pt; height: 841.89pt; margin: 12pt auto; background: #fff; overflow: hidden; page-break-after: always; }
-        .page:last-child { page-break-after: auto; }
-        .a { position: absolute; white-space: nowrap; }
-        .frame { position: absolute; left: 28.3pt; width: 550pt; border: .75pt solid #000; }
-        table { position: absolute; left: 34.4pt; width: 538.6pt; border-collapse: collapse; table-layout: fixed; }
-        td { border: .75pt solid #000; padding: 0 8pt; vertical-align: middle; overflow: hidden; }
-        .item { height: 48.85pt; }
-        .item td:nth-child(3) { line-height: 12.1pt; }
-        .tot { height: 26.35pt; }
-        .c { text-align: center; padding: 0; }
-        .r { text-align: right; }
-        .small { font-size: 8pt; line-height: 9.2pt; }
-        .tiny { font-size: 6pt; line-height: 7.35pt; }
-        .sheet { position: absolute; left: 26pt; top: 0; width: 609.45pt; height: 935.43pt; zoom: .9; }
-        .wm { position: absolute; left: 0; top: 50%; width: 100%; text-align: center; font: bold 110pt/1 Arial, "Liberation Sans", sans-serif; color: rgba(255, 204, 0, .14); transform: translateY(-50%) rotate(-45deg); pointer-events: none; z-index: 9; }
-        .top-note { position: absolute; left: 0; width: 100%; top: 80pt; text-align: center; font-size: 8pt; font-weight: bold; color: #555; z-index: 5; }
-        @media print { body { background: #fff; } .page { margin: 0; } .top-note { display: none; } }
+        @page { size: A4 portrait; margin: 0; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 12pt 0;
+            background: #e5e7eb;
+            color: #000;
+            font: 10pt/1.35 Arial, "Liberation Sans", Helvetica, sans-serif;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+        .page {
+            position: relative;
+            width: 595.28pt;
+            min-height: 841.89pt;
+            margin: 0 auto 14pt;
+            padding: 24pt 30pt 16pt;
+            background: #fff;
+            box-shadow: 0 2pt 10pt rgba(0, 0, 0, .18);
+            page-break-after: always;
+        }
+        .page:last-child { page-break-after: auto; margin-bottom: 0; }
+        .wm {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            pointer-events: none;
+            z-index: 0;
+        }
+        .wm span {
+            font: bold 110pt/1 Arial, "Liberation Sans", sans-serif;
+            color: rgba(255, 204, 0, .16);
+            transform: rotate(-45deg);
+            white-space: nowrap;
+        }
+        .page-content {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            flex-direction: column;
+            min-height: calc(841.89pt - 40pt);
+            width: 100%;
+        }
+        .topbar {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 8pt;
+            margin-bottom: 8pt;
+            font-size: 8pt;
+            line-height: 10.5pt;
+            font-weight: bold;
+            color: #333;
+        }
+        .topbar .right { text-align: right; }
+        .title {
+            margin: 0 0 10pt;
+            text-align: center;
+            font-size: 16pt;
+            line-height: 19pt;
+            font-weight: bold;
+        }
+        .seller-top {
+            width: 58%;
+            margin: 0 0 10pt auto;
+            font-size: 9pt;
+            line-height: 11.5pt;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+        .seller-top div { margin: 0; }
+        table.doc-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+        }
+        .doc-table td {
+            border: .75pt solid #000;
+            padding: 4pt 6pt;
+            vertical-align: top;
+            font-size: 9.5pt;
+            line-height: 12pt;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+        .doc-table tr.section-row td { padding: 5pt 6pt; vertical-align: middle; }
+        .doc-table tr.header-row td {
+            padding: 5pt 4pt;
+            text-align: center;
+            vertical-align: middle;
+            line-height: 11.5pt;
+        }
+        .doc-table td.c { text-align: center; padding: 4pt 2pt; vertical-align: middle; }
+        .doc-table td.r { text-align: right; white-space: nowrap; }
+        .doc-table tr.total-row td { vertical-align: middle; padding: 5pt 6pt; }
+        .item-name { font-size: 9.5pt; line-height: 12pt; }
+        .item-detail { margin-top: 2pt; font-size: 8.4pt; line-height: 10.8pt; color: #111; }
+        .nsfp { font-weight: bold; letter-spacing: .5pt; }
+        .signature-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 12pt;
+            page-break-inside: avoid;
+        }
+        .signature-table td {
+            border: 0;
+            padding: 0;
+            vertical-align: top;
+            font-size: 9pt;
+            line-height: 11.5pt;
+        }
+        .facility-box {
+            width: 155pt;
+            min-height: 48pt;
+            border: .75pt solid #000;
+            padding: 6pt 7pt;
+            font-size: 8.6pt;
+            line-height: 11pt;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+        .signature-right { width: 45%; padding-left: 18pt; overflow-wrap: anywhere; }
+        .signature-space { height: 50pt; }
+        .reference {
+            margin-top: 8pt;
+            font-size: 6.5pt;
+            line-height: 8pt;
+            color: #222;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+        .page-footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            gap: 12pt;
+            margin-top: auto;
+            padding-top: 10pt;
+            font-size: 6.5pt;
+            line-height: 8pt;
+            color: #333;
+        }
+        .page-footer .note { max-width: 78%; overflow-wrap: anywhere; }
+        .page-footer .page-number { white-space: nowrap; text-align: right; }
+        @media print {
+            body { padding: 0; background: #fff; }
+            .page { margin: 0; box-shadow: none; }
+        }
     </style>
 </head>
 <body>
-    @php $pageNo = 1; @endphp
     <div class="page">
-        <div class="wm">{{ $watermark }}</div>
-        <div class="top-note">
-            {{ $approved ? 'STATUS: APPROVED' : 'STATUS: MOCKUP / DRAFT' }}
-            &nbsp;—&nbsp; {{ $invoice->invoice_no }}
-            &nbsp;—&nbsp; Halaman 1 dari {{ $totalPages }}
-        </div>
-        <div class="sheet">
-            <div class="frame" style="top:68.7pt;height:811.6pt;border-bottom:0"></div>
-            <div class="a" style="left:0;width:100%;top:83pt;text-align:center;font:bold 16pt/18pt Arial,'Liberation Sans',sans-serif">Faktur Pajak</div>
-            <div class="a" style="left:332pt;top:111.5pt;width:215pt;white-space:normal;font-size:9pt;line-height:10.5pt">
-                Nama: {{ $invoice->seller_name }}<br>
-                Alamat: {{ $invoice->seller_address }}@if($sellerNitku !== '') #{{ $sellerNitku }}@endif
+        <div class="wm"><span>{{ $watermark }}</span></div>
+        <div class="page-content">
+            <div class="topbar">
+                <div>{{ $approved ? 'STATUS: APPROVED' : 'STATUS: MOCKUP / DRAFT' }}</div>
+                <div class="right">Invoice: {{ $invoice->invoice_no }}</div>
             </div>
-            <table style="top:147pt">
+
+            <div class="title">Faktur Pajak</div>
+
+            <div class="seller-top">
+                <div><strong>Nama:</strong> {{ $invoice->seller_name }}</div>
+                <div><strong>Alamat:</strong> {{ $invoice->seller_address }}@if($sellerNitku !== '') (NITKU: {{ $sellerNitku }})@endif</div>
+            </div>
+
+            <table class="doc-table">
                 <colgroup>
-                    <col style="width:39.7pt">
-                    <col style="width:56.7pt">
-                    <col style="width:294.8pt">
-                    <col style="width:147.4pt">
+                    <col style="width: 42pt">
+                    <col style="width: 58pt">
+                    <col style="width: 285pt">
+                    <col style="width: 150pt">
                 </colgroup>
-                <tr style="height:26.4pt"><td colspan="4">Kode dan Nomor Seri Faktur Pajak: (terbit setelah upload Coretax)</td></tr>
-                <tr style="height:26.3pt"><td colspan="4">Pengusaha Kena Pajak:</td></tr>
-                <tr style="height:60.2pt">
+                <tr class="section-row">
+                    <td colspan="4">Kode dan Nomor Seri Faktur Pajak: <span class="nsfp">{{ $maskedNsfp }}</span></td>
+                </tr>
+                <tr class="section-row">
+                    <td colspan="4">Pengusaha Kena Pajak:</td>
+                </tr>
+                <tr>
                     <td colspan="4">
                         Nama : {{ $invoice->seller_name }}<br>
                         Alamat : {{ $invoice->seller_address }}<br>
                         NPWP : {{ $invoice->seller_tin }}
                     </td>
                 </tr>
-                <tr style="height:26.4pt"><td colspan="4">Pembeli Barang Kena Pajak/Penerima Jasa Kena Pajak:</td></tr>
-                <tr style="height:108.2pt">
+                <tr class="section-row">
+                    <td colspan="4">Pembeli Barang Kena Pajak/Penerima Jasa Kena Pajak:</td>
+                </tr>
+                <tr>
                     <td colspan="4">
                         Nama : {{ $invoice->buyer_name }}<br>
                         Alamat : {{ $invoice->buyer_address }}<br>
-                        @if($buyerNitku !== ''){{ $buyerNitku }}<br>@endif
+                        @if($buyerNitku !== '')NITKU : {{ $buyerNitku }}<br>@endif
                         NPWP : {{ $isKtp ? '-' : ($invoice->buyer_tin ?: '-') }}<br>
                         NIK : {{ $isKtp ? ($invoice->buyer_tin ?: '-') : '-' }}<br>
                         Nomor Paspor : -<br>
                         Identitas Lain : -<br>
-                        Email: {{ $invoice->buyer_email ?: '-' }}
+                        Email : {{ $invoice->buyer_email ?: '-' }}
                     </td>
                 </tr>
-                <tr style="height:46.2pt">
-                    <td class="c">No.</td>
-                    <td class="c">Kode<br>Barang/<br>Jasa</td>
+                <tr class="header-row">
+                    <td>No.</td>
+                    <td>Kode<br>Barang/<br>Jasa</td>
                     <td>Nama Barang Kena Pajak / Jasa Kena Pajak</td>
-                    <td class="c">Harga Jual / Penggantian /<br>Uang Muka / Termin<br>(Rp)</td>
+                    <td>Harga Jual / Penggantian /<br>Uang Muka / Termin<br>(Rp)</td>
                 </tr>
                 @foreach($firstChunk as $index => $item)
                     {!! $itemRow($item, $index + 1) !!}
                 @endforeach
             </table>
+
+            <div class="page-footer">
+                <div class="note">{{ $footerNote }}</div>
+                <div class="page-number">Halaman 1 dari {{ $totalPages }}</div>
+            </div>
         </div>
     </div>
 
     @foreach($pages as $pageKey => $page)
         @php
-            $pageNo++;
+            $pageNo = $pageKey + 2;
             $pageItems = $page['items'];
-            $n = count($pageItems);
-            $tableTop = 56.7;
-            $tableBottom = $tableTop + ($n * 48.85) + ($page['final'] ? 6 * 26.35 : 0);
-            $frameHeight = $page['final'] ? ($n * 48.85 + 346.75) : ($n * 48.85 + 12);
             $itemOffset = $pageOffsets[$pageKey] ?? 9;
         @endphp
         <div class="page">
-            <div class="wm">{{ $watermark }}</div>
-            <div class="sheet">
-                <div class="frame" style="top:{{ $tableTop }}pt;height:{{ $frameHeight }}pt;border-top:0"></div>
-                <table style="top:{{ $tableTop }}pt">
+            <div class="wm"><span>{{ $watermark }}</span></div>
+            <div class="page-content">
+                <div class="topbar">
+                    <div>{{ $approved ? 'STATUS: APPROVED' : 'STATUS: MOCKUP / DRAFT' }}</div>
+                    <div class="right">Invoice: {{ $invoice->invoice_no }}</div>
+                </div>
+
+                <table class="doc-table">
                     <colgroup>
-                        <col style="width:39.7pt">
-                        <col style="width:56.7pt">
-                        <col style="width:294.8pt">
-                        <col style="width:147.4pt">
+                        <col style="width: 42pt">
+                        <col style="width: 58pt">
+                        <col style="width: 285pt">
+                        <col style="width: 150pt">
                     </colgroup>
+                    @if($pageItems !== [])
+                        <tr class="header-row">
+                            <td>No.</td>
+                            <td>Kode<br>Barang/<br>Jasa</td>
+                            <td>Nama Barang Kena Pajak / Jasa Kena Pajak</td>
+                            <td>Harga Jual / Penggantian /<br>Uang Muka / Termin<br>(Rp)</td>
+                        </tr>
+                    @endif
                     @foreach($pageItems as $idx => $item)
                         {!! $itemRow($item, $itemOffset + $idx + 1) !!}
                     @endforeach
 
                     @if($page['final'])
-                        <tr class="tot"><td colspan="3">Harga Jual / Penggantian / Uang Muka / Termin</td><td class="r">{{ $fmt($invoice->selling_total) }}</td></tr>
-                        <tr class="tot"><td colspan="3">Dikurangi Potongan Harga</td><td class="r">{{ $fmt($invoice->discount_total) }}</td></tr>
-                        <tr class="tot"><td colspan="3">Dikurangi Uang Muka yang telah diterima</td><td class="r">{{ (float) $invoice->down_payment > 0 ? $fmt($invoice->down_payment) : '' }}</td></tr>
-                        <tr class="tot"><td colspan="3">Dasar Pengenaan Pajak</td><td class="r">{{ $fmt($invoice->dpp) }}</td></tr>
-                        <tr class="tot"><td colspan="3">Jumlah PPN (Pajak Pertambahan Nilai)</td><td class="r">{{ $fmt($invoice->vat) }}</td></tr>
-                        <tr class="tot"><td colspan="3">Jumlah PPnBM (Pajak Penjualan atas Barang Mewah)</td><td class="r">{{ $fmt($invoice->ppnbm) }}</td></tr>
+                        <tr class="total-row"><td colspan="3">Harga Jual / Penggantian / Uang Muka / Termin</td><td class="r">{{ $fmt($invoice->selling_total) }}</td></tr>
+                        <tr class="total-row"><td colspan="3">Dikurangi Potongan Harga</td><td class="r">{{ $fmt($invoice->discount_total) }}</td></tr>
+                        <tr class="total-row"><td colspan="3">Dikurangi Uang Muka yang telah diterima</td><td class="r">{{ (float) $invoice->down_payment > 0 ? $fmt($invoice->down_payment) : '' }}</td></tr>
+                        <tr class="total-row"><td colspan="3">Dasar Pengenaan Pajak</td><td class="r">{{ $fmt($invoice->dpp) }}</td></tr>
+                        <tr class="total-row"><td colspan="3">Jumlah PPN (Pajak Pertambahan Nilai)</td><td class="r">{{ $fmt($invoice->vat) }}</td></tr>
+                        <tr class="total-row"><td colspan="3">Jumlah PPnBM (Pajak Penjualan atas Barang Mewah)</td><td class="r">{{ $fmt($invoice->ppnbm) }}</td></tr>
                     @endif
                 </table>
 
                 @if($page['final'])
-                    @php
-                        $facilityTop = $tableBottom + 29.65;
-                        $dateTop = $tableBottom + 30.35;
-                        $signerTop = $tableBottom + 118.35;
-                        $refTop = $tableBottom + 143.35;
-                        $footerTop = $tableBottom + 159.35;
-                    @endphp
-                    <div class="a" style="left:141.7pt;top:{{ $facilityTop }}pt;width:125.6pt;height:48.1pt;border:.75pt solid #000"></div>
-                    @if(trim((string) $invoice->facility_note) !== '')
-                        <div class="a" style="left:148pt;top:{{ $facilityTop + 7.7 }}pt;width:112pt;white-space:normal;font-size:9pt;line-height:12pt">{{ $invoice->facility_note }}</div>
-                    @endif
-                    <div class="a" style="left:148pt;top:{{ $facilityTop + 51.7 }}pt;font-size:9pt">-</div>
-                    <div class="a" style="left:352pt;top:{{ $dateTop }}pt;width:210pt;white-space:normal">{{ $invoice->signer_city }}, {{ $day }} {{ $monthName }}<br>{{ $year }}</div>
-                    <div class="a" style="left:352pt;top:{{ $signerTop }}pt">{{ $invoice->signer_name }}</div>
-                    <div class="a tiny" style="left:63pt;top:{{ $refTop }}pt">(Referensi: {{ $invoice->invoice_no }}@if($invoice->po_number) ({{ $invoice->po_number }})@endif)</div>
-                    <div class="a tiny" style="left:34pt;top:{{ $footerTop }}pt">{{ $footerNote }}</div>
-                    <div class="a tiny" style="left:536pt;top:{{ $footerTop }}pt">{{ $pageNo }} dari {{ $totalPages }}</div>
-                @else
-                    <div class="a tiny" style="left:34pt;top:800pt">{{ $footerNote }}</div>
-                    <div class="a tiny" style="left:536pt;top:800pt">{{ $pageNo }} dari {{ $totalPages }}</div>
+                    <table class="signature-table">
+                        <tr>
+                            <td>
+                                <div class="facility-box">
+                                    @if(trim((string) $invoice->facility_note) !== '')
+                                        {{ $invoice->facility_note }}
+                                    @endif
+                                </div>
+                                <div style="padding: 5pt 0 0 6pt;">-</div>
+                            </td>
+                            <td class="signature-right">
+                                <div>{{ $invoice->signer_city }}, {{ $day }} {{ $monthName }} {{ $year }}</div>
+                                <div class="signature-space"></div>
+                                <div>{{ $invoice->signer_name }}</div>
+                            </td>
+                        </tr>
+                    </table>
+
+                    <div class="reference">
+                        (Referensi: {{ $invoice->invoice_no }}@if($invoice->po_number) ({{ $invoice->po_number }})@endif)
+                        &nbsp;|&nbsp; Kode Transaksi: {{ $invoice->trx_code }}@if($invoice->trx_code === '08') (Dibebaskan)@endif
+                        &nbsp;|&nbsp; Kode Status: {{ $invoice->tax_status_code ?: '00' }}
+                    </div>
                 @endif
+
+                <div class="page-footer">
+                    <div class="note">{{ $footerNote }}</div>
+                    <div class="page-number">Halaman {{ $pageNo }} dari {{ $totalPages }}</div>
+                </div>
             </div>
         </div>
     @endforeach

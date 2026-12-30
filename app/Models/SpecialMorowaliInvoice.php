@@ -26,6 +26,8 @@ class SpecialMorowaliInvoice extends Model
         'seller_tin',
         'seller_nitku',
         'trx_code',
+        'tax_status_code',
+        'tax_invoice_serial',
         'vat_rate',
         'facility_note',
         'signer_name',
@@ -82,5 +84,18 @@ class SpecialMorowaliInvoice extends Model
     public function isApproved(): bool
     {
         return $this->status === self::STATUS_APPROVED;
+    }
+
+    /**
+     * Nomor seri faktur pajak untuk tampilan mockup/PDF.
+     * Selalu 17 karakter: 2 digit kode transaksi + 2 digit kode status + 13 X.
+     * Nomor seri asli yang tersimpan di tax_invoice_serial tidak pernah diubah.
+     */
+    public function maskedTaxInvoiceNumber(): string
+    {
+        $trx = str_pad(substr(preg_replace('/\D+/', '', (string) $this->trx_code) ?: '01', 0, 2), 2, '0', STR_PAD_LEFT);
+        $status = str_pad(substr(preg_replace('/\D+/', '', (string) ($this->tax_status_code ?: '00')), 0, 2), 2, '0', STR_PAD_LEFT);
+
+        return $trx . $status . str_repeat('X', 13);
     }
 }

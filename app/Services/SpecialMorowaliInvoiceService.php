@@ -33,6 +33,8 @@ class SpecialMorowaliInvoiceService
             'seller_tin' => $sellerTinDisplay,
             'seller_nitku' => $sellerTinRaw . '000000',
             'trx_code' => '01',
+            'tax_status_code' => '00',
+            'tax_invoice_serial' => null,
             'vat_rate' => (float) Setting::get('tax2_rate', '12'),
             'facility_note' => self::DEFAULT_FACILITY_NOTE,
             'signer_name' => self::DEFAULT_SIGNER,
@@ -74,6 +76,10 @@ class SpecialMorowaliInvoiceService
                 'seller_tin' => $data['seller_tin'] ?? null,
                 'seller_nitku' => $data['seller_nitku'] ?? null,
                 'trx_code' => $data['trx_code'] ?? '01',
+                'tax_status_code' => $data['tax_status_code'] ?? $invoice->tax_status_code ?? '00',
+                'tax_invoice_serial' => array_key_exists('tax_invoice_serial', $data)
+                    ? $this->normalizeSerial($data['tax_invoice_serial'])
+                    : $invoice->tax_invoice_serial,
                 'vat_rate' => $vatRate,
                 'facility_note' => $data['facility_note'] ?? null,
                 'signer_name' => $data['signer_name'] ?? self::DEFAULT_SIGNER,
@@ -127,6 +133,25 @@ class SpecialMorowaliInvoiceService
 
             return $invoice->fresh('items');
         });
+    }
+
+    public function normalizeSerial(?string $serial): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $serial);
+
+        return $digits === '' ? null : $digits;
+    }
+
+    /**
+     * Simpan nomor seri faktur pajak asli (bisa dilakukan marketing setelah approved).
+     * Hanya mengubah kolom tax_invoice_serial; data invoice lain tetap terkunci.
+     */
+    public function saveTaxInvoiceSerial(SpecialMorowaliInvoice $invoice, ?string $serial): SpecialMorowaliInvoice
+    {
+        $invoice->tax_invoice_serial = $this->normalizeSerial($serial);
+        $invoice->save();
+
+        return $invoice;
     }
 
     /**

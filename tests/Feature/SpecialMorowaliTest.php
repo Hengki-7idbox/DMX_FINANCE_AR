@@ -41,6 +41,7 @@ class SpecialMorowaliTest extends TestCase
             'seller_tin' => '0029327129041000',
             'seller_nitku' => '0029327129041000000000',
             'trx_code' => '08',
+            'tax_status_code' => '00',
             'vat_rate' => 12,
             'down_payment' => 0,
             'facility_note' => 'PPN Dibebaskan berdasarkan PP Nomor 49 Tahun 2022',
@@ -260,6 +261,107 @@ class SpecialMorowaliTest extends TestCase
         $excel = $this->get(route('tax.special-morowali.excel', $invoice));
         $excel->assertOk();
         $this->assertStringContainsString('spreadsheetml', (string) $excel->headers->get('Content-Type'));
+    }
+
+    public function test_tax_status_code_defaults_validation_and_masked_nsfp(): void
+    {
+        $this->actingAsSuperAdmin();
+
+        $this->get(route('tax.special-morowali.create'))
+            ->assertOk()
+            ->assertSee('Kode Status Faktur Pajak')
+            ->assertSee('name="tax_status_code"', false)
+            ->assertSee('value="00"', false);
+
+        // Status code harus tepat 2 digit angka.
+        $this->post(route('tax.special-morowali.store'), $this->payload([
+            'tax_status_code' => '1',
+        ]))->assertSessionHasErrors('tax_status_code');
+
+        $this->post(route('tax.special-morowali.store'), $this->payload([
+            'tax_status_code' => 'AA',
+        ]))->assertSessionHasErrors('tax_status_code');
+
+        // Nilai string dengan nol depan tetap tersimpan.
+        $cases = [
+            ['08', '00', '0800XXXXXXXXXXXXX'],
+            ['08', '01', '0801XXXXXXXXXXXXX'],
+            ['01', '00', '0100XXXXXXXXXXXXX'],
+            ['04', '00', '0400XXXXXXXXXXXXX'],
+        ];
+
+        foreach ($cases as $i => [$trx, $status, $expected]) {
+            $this->post(route('tax.special-morowali.store'), $this->payload([
+                'invoice_no' => 'DMXS-MASK-' . $i,
+                'trx_code' => $trx,
+                'tax_status_code' => $status,
+            ]))->assertRedirect();
+
+            $invoice = SpecialMorowaliInvoice::query()->where('invoice_no', 'DMXS-MASK-' . $i)->firstOrFail();
+            $this->assertSame($status, $invoice->tax_status_code);
+            $this->assertSame($expected, $invoice->maskedTaxInvoiceNumber());
+            $this->assertSame(17, strlen($invoice->maskedTaxInvoiceNumber()));
+
+            $this->get(route('tax.special-morowali.mockup', $invoice))
+                ->assertOk()
+                ->assertSee('Faktur Pajak')
+                ->assertSee($expected)
+                ->assertDontSee('08012600558508284');
+        }
+    }
+
+    public function test_approved_invoice_serial_can_be_saved_and_mockup_remains_masked(): void
+    {
+        $this->actingAsSuperAdmin();
+
+        $invoice = $this->createApprovedInvoice([
+            'trx_code' => '08',
+            'tax_status_code' => '01',
+        ]);
+
+        $originalSerial = '08012600558508284';
+
+        // Draft tidak boleh memakai endpoint khusus pasca-approval.
+        $draft = SpecialMorowaliInvoice::query()->create(array_merge(
+            $invoice->only(['invoice_no', 'invoice_date', 'status']),
+            ['invoice_no' => 'DMXS-DRAFT-NSFP', 'status' => 'draft']
+        ));
+        $this->post(route('tax.special-morowali.nsfp', $draft), [
+            'tax_invoice_serial' => $originalSerial,
+        ])->assertSessionHas('error');
+
+        // Validasi 17 digit.
+        $this->post(route('tax.special-morowali.nsfp', $invoice), [
+            'tax_invoice_serial' => '12345',
+        ])->assertSessionHasErrors('tax_invoice_serial');
+
+        $this->post(route('tax.special-morowali.nsfp', $invoice), [
+            'tax_invoice_serial' => $originalSerial,
+        ])->assertRedirect(route('tax.special-morowali.edit', $invoice))
+            ->assertSessionHas('success');
+
+        $invoice->refresh();
+        $this->assertSame($originalSerial, $invoice->tax_invoice_serial);
+        $this->assertSame('0801XXXXXXXXXXXXX', $invoice->maskedTaxInvoiceNumber());
+
+        // Mockup dan PDF menampilkan versi masking, bukan nomor seri asli.
+        $this->get(route('tax.special-morowali.mockup', $invoice))
+            ->assertOk()
+            ->assertSee('0801XXXXXXXXXXXXX')
+            ->assertDontSee($originalSerial);
+
+        $pdfHtml = view('tax.special-morowali.pdf', ['invoice' => $invoice->fresh('items')])->render();
+        $this->assertStringContainsString('0801XXXXXXXXXXXXX', $pdfHtml);
+        $this->assertStringNotContainsString($originalSerial, $pdfHtml);
+
+        // Nomor seri asli di database tetap utuh setelah generate mockup/PDF.
+        $this->assertSame($originalSerial, $invoice->fresh()->tax_invoice_serial);
+
+        // Halaman edit invoice approved menampilkan form simpan NSFP.
+        $this->get(route('tax.special-morowali.edit', $invoice))
+            ->assertOk()
+            ->assertSee('Simpan Nomor Seri')
+            ->assertSee('Nomor Seri Faktur Pajak (NSFP)');
     }
 
     public function test_index_page_loads(): void

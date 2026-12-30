@@ -80,6 +80,8 @@
             vertical-align: top;
             font-size: 9.5pt;
             line-height: 12pt;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
         table.items {
             width: 100%;
@@ -93,6 +95,8 @@
             vertical-align: top;
             font-size: 9pt;
             line-height: 11.4pt;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
         table.items th {
             text-align: center;
@@ -161,7 +165,7 @@
 
         <table class="box">
             <tr>
-                <td>Kode dan Nomor Seri Faktur Pajak: (terbit setelah upload Coretax)</td>
+                <td>Kode dan Nomor Seri Faktur Pajak: <strong>{{ $invoice->maskedTaxInvoiceNumber() }}</strong></td>
             </tr>
             <tr>
                 <td>Pengusaha Kena Pajak:</td>
@@ -279,6 +283,7 @@
             @else
                 &nbsp;|&nbsp; Kode Transaksi: {{ $invoice->trx_code }}
             @endif
+            &nbsp;|&nbsp; Kode Status: {{ $invoice->tax_status_code ?: '00' }}
         </div>
     </div>
 </body>
