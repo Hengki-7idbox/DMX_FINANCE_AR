@@ -6,8 +6,8 @@ use App\Models\Setting;
 use App\Models\SpecialMorowaliInvoice;
 
 /**
- * Membangun XML Coretax (TaxInvoiceBulk) dari invoice manual Special Morowali
- * yang sudah Approved. Struktur elemen mengikuti CoretaxXmlBuilder.
+ * Membangun XML Coretax (TaxInvoiceBulk) dari invoice manual Special Morowali.
+ * Dapat diunduh untuk status Draft maupun Approved. Struktur elemen mengikuti CoretaxXmlBuilder.
  */
 class SpecialMorowaliXmlBuilder
 {
@@ -29,11 +29,6 @@ class SpecialMorowaliXmlBuilder
         $skipped = [];
 
         foreach ($invoices as $invoice) {
-            if (! $invoice->isApproved()) {
-                $skipped[] = $invoice->invoice_no . ' — belum approved.';
-                continue;
-            }
-
             $invoice->loadMissing('items');
             $xmlInvoices .= $this->buildInvoice($invoice);
             $count++;

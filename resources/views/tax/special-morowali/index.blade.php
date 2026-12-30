@@ -73,8 +73,7 @@
                             <tr class="border-b border-border hover:bg-accent/40">
                                 <td class="px-2 py-2">
                                     <input type="checkbox" name="ids[]" value="{{ $invoice->id }}"
-                                           class="bulk-check h-4 w-4 accent-primary"
-                                           @disabled(!$invoice->isApproved())>
+                                           class="bulk-check h-4 w-4 accent-primary">
                                 </td>
                                 <td class="px-2 py-2 font-medium">{{ $invoice->invoice_no }}</td>
                                 <td class="px-2 py-2">{{ $invoice->invoice_date?->format('d/m/Y') }}</td>
@@ -95,9 +94,7 @@
                                         <a href="{{ route('tax.special-morowali.mockup', $invoice) }}" target="_blank" rel="noopener" class="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent">View Mockup</a>
                                         <a href="{{ route('tax.special-morowali.pdf', $invoice) }}" class="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent">PDF</a>
                                         <a href="{{ route('tax.special-morowali.excel', $invoice) }}" class="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent">Excel</a>
-                                        @if($invoice->isApproved())
-                                            <a href="{{ route('tax.special-morowali.xml', $invoice) }}" class="rounded-md border border-primary px-2 py-1 text-xs text-primary hover:bg-primary/10">XML</a>
-                                        @endif
+                                        <a href="{{ route('tax.special-morowali.xml', $invoice) }}" class="rounded-md border border-primary px-2 py-1 text-xs text-primary hover:bg-primary/10">XML</a>
                                     </div>
                                 </td>
                             </tr>

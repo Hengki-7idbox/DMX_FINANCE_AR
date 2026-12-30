@@ -196,12 +196,6 @@ class SpecialMorowaliController extends Controller
 
     public function xml(SpecialMorowaliInvoice $invoice)
     {
-        if (! $invoice->isApproved()) {
-            return redirect()
-                ->route('tax.special-morowali.edit', $invoice)
-                ->with('error', 'XML hanya bisa diunduh setelah invoice berstatus Approved.');
-        }
-
         $result = (new SpecialMorowaliXmlBuilder())->build([$invoice]);
         if ($result['count'] === 0) {
             return back()->with('error', implode(' ', $result['skipped']) ?: 'XML gagal dibuat.');
@@ -228,15 +222,11 @@ class SpecialMorowaliController extends Controller
             ->get();
 
         if ($invoices->isEmpty()) {
-            return back()->with('error', 'Pilih minimal satu invoice Approved untuk download XML Bulk.');
+            return back()->with('error', 'Pilih minimal satu invoice untuk download XML Bulk.');
         }
 
         if ($invoices->count() !== count(array_unique($data['ids']))) {
             return back()->with('error', 'Sebagian invoice yang dipilih tidak ditemukan.');
-        }
-
-        if ($invoices->contains(fn (SpecialMorowaliInvoice $invoice) => ! $invoice->isApproved())) {
-            return back()->with('error', 'XML Bulk hanya bisa dibuat dari invoice berstatus Approved. Batalkan pilihan Draft atau approve terlebih dahulu.');
         }
 
         $result = (new SpecialMorowaliXmlBuilder())->build($invoices);

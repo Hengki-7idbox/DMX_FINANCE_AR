@@ -180,16 +180,18 @@ class SpecialMorowaliTest extends TestCase
         $this->assertNull($invoice->fresh()->approved_at);
     }
 
-    public function test_single_xml_only_available_after_approved(): void
+    public function test_single_xml_available_for_draft_and_approved(): void
     {
         $this->actingAsSuperAdmin();
 
         $this->post(route('tax.special-morowali.store'), $this->payload())->assertRedirect();
         $invoice = SpecialMorowaliInvoice::query()->firstOrFail();
 
-        $this->get(route('tax.special-morowali.xml', $invoice))
-            ->assertRedirect(route('tax.special-morowali.edit', $invoice))
-            ->assertSessionHas('error');
+        $draftResponse = $this->get(route('tax.special-morowali.xml', $invoice));
+        $draftResponse->assertOk();
+        $draftResponse->assertHeader('Content-Type', 'application/xml; charset=UTF-8');
+        $this->assertStringContainsString('<TaxInvoiceBulk', $draftResponse->getContent());
+        $this->assertStringContainsString('<RefDesc>DMXS26120001</RefDesc>', $draftResponse->getContent());
 
         $this->post(route('tax.special-morowali.approve', $invoice))->assertRedirect();
 
@@ -217,7 +219,7 @@ class SpecialMorowaliTest extends TestCase
         $this->assertCount(2, $simple->ListOfTaxInvoice->TaxInvoice[0]->ListOfGoodService->GoodService);
     }
 
-    public function test_bulk_xml_outputs_only_approved_invoices(): void
+    public function test_bulk_xml_includes_draft_and_approved_invoices(): void
     {
         $this->actingAsSuperAdmin();
 
@@ -227,13 +229,8 @@ class SpecialMorowaliTest extends TestCase
         $this->post(route('tax.special-morowali.store'), $this->payload(['invoice_no' => 'DMXS26120003']))->assertRedirect();
         $draft = SpecialMorowaliInvoice::query()->where('invoice_no', 'DMXS26120003')->firstOrFail();
 
-        // Ada draft dalam pilihan -> ditolak.
-        $this->post(route('tax.special-morowali.bulk-xml'), [
-            'ids' => [$approvedA->id, $draft->id],
-        ])->assertRedirect()->assertSessionHas('error');
-
         $response = $this->post(route('tax.special-morowali.bulk-xml'), [
-            'ids' => [$approvedA->id, $approvedB->id],
+            'ids' => [$approvedA->id, $approvedB->id, $draft->id],
         ]);
         $response->assertOk();
         $response->assertHeader('Content-Type', 'application/xml; charset=UTF-8');
@@ -241,10 +238,10 @@ class SpecialMorowaliTest extends TestCase
         $xml = $response->getContent();
         $simple = simplexml_load_string($xml);
         $this->assertNotFalse($simple);
-        $this->assertCount(2, $simple->ListOfTaxInvoice->TaxInvoice);
+        $this->assertCount(3, $simple->ListOfTaxInvoice->TaxInvoice);
         $this->assertStringContainsString('<RefDesc>DMXS26120001</RefDesc>', $xml);
         $this->assertStringContainsString('<RefDesc>DMXS26120002</RefDesc>', $xml);
-        $this->assertStringNotContainsString('DMXS26120003', $xml);
+        $this->assertStringContainsString('<RefDesc>DMXS26120003</RefDesc>', $xml);
     }
 
     public function test_pdf_and_excel_download(): void
@@ -264,7 +261,7 @@ class SpecialMorowaliTest extends TestCase
         $this->assertStringContainsString('spreadsheetml', (string) $excel->headers->get('Content-Type'));
     }
 
-    public function test_xml_button_is_disabled_for_draft_and_enabled_after_approved(): void
+    public function test_xml_button_is_available_for_draft_and_approved(): void
     {
         $this->actingAsSuperAdmin();
 
@@ -276,14 +273,11 @@ class SpecialMorowaliTest extends TestCase
 
         $draftHtml = $this->get($editUrl)->assertOk()->getContent();
         $this->assertStringContainsString('XML Coretax', $draftHtml);
-        $this->assertStringNotContainsString('href="' . $xmlUrl . '"', $draftHtml);
-        $this->assertMatchesRegularExpression('/<button[^>]*disabled[^>]*title="XML tersedia setelah invoice Approved"[^>]*>\s*XML Coretax\s*<\/button>/s', $draftHtml);
+        $this->assertStringContainsString('href="' . $xmlUrl . '"', $draftHtml);
 
-        // Akses langsung saat draft tidak boleh menghasilkan file XML.
         $draftXml = $this->get($xmlUrl);
-        $draftXml->assertRedirect($editUrl);
-        $draftXml->assertSessionHas('error');
-        $this->assertStringNotContainsString('TaxInvoiceBulk', (string) $draftXml->getContent());
+        $draftXml->assertOk();
+        $this->assertStringContainsString('TaxInvoiceBulk', (string) $draftXml->getContent());
 
         $this->post(route('tax.special-morowali.approve', $invoice))->assertRedirect();
 
