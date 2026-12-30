@@ -25,6 +25,7 @@ use App\Http\Controllers\MappingUnitController;
 use App\Http\Controllers\CoretaxItemCodeController;
 use App\Http\Controllers\CoretaxKeywordController;
 use App\Http\Controllers\TaxXmlExternalController;
+use App\Http\Controllers\SpecialMorowaliController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\InternalPaymentController;
@@ -167,6 +168,21 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
     Route::get('tax/download-xml-external/summary', [TaxXmlExternalController::class, 'summary'])->name('tax.download-xml-external.summary');
     Route::get('tax/download-xml-external/skipped-export', [TaxXmlExternalController::class, 'skippedExport'])->name('tax.download-xml-external.skipped-export');
     Route::post('tax/download-xml-external', [TaxXmlExternalController::class, 'download'])->name('tax.download-xml-external.download');
+
+    Route::prefix('tax/special-morowali')->name('tax.special-morowali.')->group(function () {
+        Route::get('/', [SpecialMorowaliController::class, 'index'])->name('index');
+        Route::get('create', [SpecialMorowaliController::class, 'create'])->name('create');
+        Route::post('/', [SpecialMorowaliController::class, 'store'])->name('store');
+        Route::post('bulk-xml', [SpecialMorowaliController::class, 'bulkXml'])->name('bulk-xml');
+        Route::get('{invoice}/edit', [SpecialMorowaliController::class, 'edit'])->name('edit');
+        Route::put('{invoice}', [SpecialMorowaliController::class, 'update'])->name('update');
+        Route::delete('{invoice}', [SpecialMorowaliController::class, 'destroy'])->name('destroy');
+        Route::post('{invoice}/approve', [SpecialMorowaliController::class, 'approve'])->name('approve');
+        Route::post('{invoice}/reopen', [SpecialMorowaliController::class, 'reopen'])->name('reopen');
+        Route::get('{invoice}/pdf', [SpecialMorowaliController::class, 'pdf'])->name('pdf');
+        Route::get('{invoice}/excel', [SpecialMorowaliController::class, 'excel'])->name('excel');
+        Route::get('{invoice}/xml', [SpecialMorowaliController::class, 'xml'])->name('xml');
+    });
 
     // Penerimaan Barang
     Route::prefix('penerimaan-barang')->name('receive-items.')->group(function () {
