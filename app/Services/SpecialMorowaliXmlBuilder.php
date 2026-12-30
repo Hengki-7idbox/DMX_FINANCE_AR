@@ -96,6 +96,12 @@ class SpecialMorowaliXmlBuilder
                 . '</GoodService>';
         }
 
+        $refDesc = trim((string) $invoice->invoice_no);
+        $poNumber = trim((string) ($invoice->po_number ?? ''));
+        if ($poNumber !== '') {
+            $refDesc .= ' (' . $poNumber . ')';
+        }
+
         return '<TaxInvoice>'
             . $this->tag('TaxInvoiceDate', $invoice->invoice_date?->format('Y-m-d') ?? '')
             . $this->tag('TaxInvoiceOpt', 'Normal')
@@ -103,7 +109,7 @@ class SpecialMorowaliXmlBuilder
             . $this->tag('AddInfo', $addInfo)
             . $this->tag('CustomDoc', '-')
             . $this->tag('CustomDocMonthYear', '-')
-            . $this->tag('RefDesc', (string) $invoice->invoice_no)
+            . $this->tag('RefDesc', $refDesc)
             . $this->tag('FacilityStamp', $facilityStamp)
             . $this->tag('SellerIDTKU', $sellerNitku !== '' ? $sellerNitku : $sellerTin . '000000')
             . $this->tag('BuyerTin', $buyerTinOut)

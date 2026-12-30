@@ -191,7 +191,7 @@ class SpecialMorowaliTest extends TestCase
         $draftResponse->assertOk();
         $draftResponse->assertHeader('Content-Type', 'application/xml; charset=UTF-8');
         $this->assertStringContainsString('<TaxInvoiceBulk', $draftResponse->getContent());
-        $this->assertStringContainsString('<RefDesc>DMXS26120001</RefDesc>', $draftResponse->getContent());
+        $this->assertStringContainsString('<RefDesc>DMXS26120001 (SGM-M-26668-26001)</RefDesc>', $draftResponse->getContent());
 
         $this->post(route('tax.special-morowali.approve', $invoice))->assertRedirect();
 
@@ -202,7 +202,7 @@ class SpecialMorowaliTest extends TestCase
         $xml = $response->getContent();
         $this->assertStringContainsString('<TaxInvoiceBulk', $xml);
         $this->assertStringContainsString('<TIN>0029327129041000</TIN>', $xml);
-        $this->assertStringContainsString('<RefDesc>DMXS26120001</RefDesc>', $xml);
+        $this->assertStringContainsString('<RefDesc>DMXS26120001 (SGM-M-26668-26001)</RefDesc>', $xml);
         $this->assertStringContainsString('<TrxCode>08</TrxCode>', $xml);
         $this->assertStringContainsString('<BuyerTin>0626213755833000</BuyerTin>', $xml);
         $this->assertStringContainsString('<BuyerName>SINAR GUNUNG MOROWALI</BuyerName>', $xml);
@@ -217,6 +217,24 @@ class SpecialMorowaliTest extends TestCase
         $this->assertNotFalse($simple);
         $this->assertCount(1, $simple->ListOfTaxInvoice->TaxInvoice);
         $this->assertCount(2, $simple->ListOfTaxInvoice->TaxInvoice[0]->ListOfGoodService->GoodService);
+    }
+
+    public function test_ref_desc_without_po_only_contains_invoice_no(): void
+    {
+        $this->actingAsSuperAdmin();
+
+        $this->post(route('tax.special-morowali.store'), $this->payload([
+            'invoice_no' => 'DMXS26120009',
+            'po_number' => '',
+        ]))->assertRedirect();
+
+        $invoice = SpecialMorowaliInvoice::query()->where('invoice_no', 'DMXS26120009')->firstOrFail();
+        $response = $this->get(route('tax.special-morowali.xml', $invoice));
+        $response->assertOk();
+
+        $xml = $response->getContent();
+        $this->assertStringContainsString('<RefDesc>DMXS26120009</RefDesc>', $xml);
+        $this->assertStringNotContainsString('<RefDesc>DMXS26120009 ()</RefDesc>', $xml);
     }
 
     public function test_bulk_xml_includes_draft_and_approved_invoices(): void
@@ -239,9 +257,9 @@ class SpecialMorowaliTest extends TestCase
         $simple = simplexml_load_string($xml);
         $this->assertNotFalse($simple);
         $this->assertCount(3, $simple->ListOfTaxInvoice->TaxInvoice);
-        $this->assertStringContainsString('<RefDesc>DMXS26120001</RefDesc>', $xml);
-        $this->assertStringContainsString('<RefDesc>DMXS26120002</RefDesc>', $xml);
-        $this->assertStringContainsString('<RefDesc>DMXS26120003</RefDesc>', $xml);
+        $this->assertStringContainsString('<RefDesc>DMXS26120001 (SGM-M-26668-26001)</RefDesc>', $xml);
+        $this->assertStringContainsString('<RefDesc>DMXS26120002 (SGM-M-26668-26001)</RefDesc>', $xml);
+        $this->assertStringContainsString('<RefDesc>DMXS26120003 (SGM-M-26668-26001)</RefDesc>', $xml);
     }
 
     public function test_pdf_and_excel_download(): void
