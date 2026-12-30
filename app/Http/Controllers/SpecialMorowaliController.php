@@ -144,6 +144,13 @@ class SpecialMorowaliController extends Controller
             ->with('success', 'Invoice dibuka kembali ke Draft. XML dinonaktifkan sampai di-Approved ulang.');
     }
 
+    public function mockup(SpecialMorowaliInvoice $invoice)
+    {
+        $invoice->load('items');
+
+        return view('tax.special-morowali.mockup', compact('invoice'));
+    }
+
     public function pdf(SpecialMorowaliInvoice $invoice)
     {
         $invoice->load('items');

@@ -92,6 +92,7 @@
                                 <td class="px-2 py-2">
                                     <div class="flex flex-wrap justify-end gap-1.5">
                                         <a href="{{ route('tax.special-morowali.edit', $invoice) }}" class="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent">Detail</a>
+                                        <a href="{{ route('tax.special-morowali.mockup', $invoice) }}" target="_blank" rel="noopener" class="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent">View Mockup</a>
                                         <a href="{{ route('tax.special-morowali.pdf', $invoice) }}" class="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent">PDF</a>
                                         <a href="{{ route('tax.special-morowali.excel', $invoice) }}" class="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent">Excel</a>
                                         @if($invoice->isApproved())

@@ -266,13 +266,25 @@ class SpecialMorowaliTest extends TestCase
     {
         $this->actingAsSuperAdmin();
 
-        $this->createApprovedInvoice();
+        $invoice = $this->createApprovedInvoice();
 
         $this->get(route('tax.special-morowali.index'))
             ->assertOk()
             ->assertSee('Special Morowali')
-            ->assertSee('DMXS26120001');
+            ->assertSee('DMXS26120001')
+            ->assertSee('View Mockup');
 
         $this->get(route('tax.special-morowali.create'))->assertOk();
+
+        $this->get(route('tax.special-morowali.mockup', $invoice))
+            ->assertOk()
+            ->assertSee('Faktur Pajak')
+            ->assertSee('DMXS26120001')
+            ->assertSee('Mooncake Red Bean');
+
+        $this->get(route('tax.special-morowali.edit', $invoice))
+            ->assertOk()
+            ->assertSee('Informasi Invoice')
+            ->assertSee('Barang / Jasa');
     }
 }

@@ -27,6 +27,7 @@
             title="{{ $isEdit ? 'Invoice Special Morowali' : 'Tambah Invoice Special Morowali' }}"
             description="{{ $locked ? 'Invoice sudah Approved dan terkunci. Buka kembali ke Draft jika perlu revisi.' : 'Isi data invoice manual, pilih produk lalu sesuaikan nilainya secara custom.' }}">
             @if($isEdit)
+                <x-button variant="outline" href="{{ route('tax.special-morowali.mockup', $invoice) }}" target="_blank">View Mockup</x-button>
                 <x-button variant="outline" href="{{ route('tax.special-morowali.pdf', $invoice) }}">Download PDF</x-button>
                 <x-button variant="outline" href="{{ route('tax.special-morowali.excel', $invoice) }}">Download Excel</x-button>
                 @if($locked)
@@ -34,11 +35,6 @@
                     <form method="POST" action="{{ route('tax.special-morowali.reopen', $invoice) }}" class="inline" onsubmit="return confirm('Buka kembali invoice ke Draft? XML akan dinonaktifkan sampai di-Approved ulang.');">
                         @csrf
                         <x-button type="submit" variant="outline">Buka Kembali ke Draft</x-button>
-                    </form>
-                @else
-                    <form method="POST" action="{{ route('tax.special-morowali.approve', $invoice) }}" class="inline" onsubmit="return confirm('Approve invoice ini? Setelah Approved data dikunci dan XML Coretax bisa diunduh.');">
-                        @csrf
-                        <x-button type="submit">Mark Approved</x-button>
                     </form>
                 @endif
             @endif
@@ -63,14 +59,6 @@
         </x-alert>
     @endif
 
-    <x-alert type="info" class="mb-4">
-        <strong>Panduan pengisian:</strong>
-        isi data invoice &amp; pembeli, lalu pada tabel <strong>Barang / Jasa</strong> pilih produk dari daftar
-        (kode, nama, satuan otomatis terisi) dan ubah nilainya secara manual bila perlu.
-        Kode Coretax harus 6 digit, NPWP/NIK 16 digit, NITKU 22 digit.
-        Setelah <strong>Mark Approved</strong>, data terkunci dan XML Coretax bisa diunduh.
-    </x-alert>
-
     @if($locked)
         <x-alert type="info" class="mb-4">
             Status: <strong>Approved</strong>
@@ -80,7 +68,15 @@
             @if($invoice->approver)
                 oleh {{ $invoice->approver->name }}
             @endif
-            . Data invoice dan item terkunci.
+            . Data invoice dan item terkunci. Buka kembali ke Draft untuk mengubah.
+        </x-alert>
+    @else
+        <x-alert type="info" class="mb-4">
+            <strong>Cara mengisi:</strong>
+            <span class="ml-1">1) Lengkapi Informasi Invoice &amp; Data Pembeli.</span>
+            <span class="ml-1">2) Pada bagian Barang / Jasa, pilih produk dari dropdown (isian terisi otomatis), lalu ubah angka/nama bila perlu.</span>
+            <span class="ml-1">3) Klik <strong>Simpan Draft</strong>.</span>
+            <span class="ml-1">Kode Coretax wajib 6 digit, NPWP/NIK 16 digit, NITKU 22 digit.</span>
         </x-alert>
     @endif
 
@@ -92,161 +88,178 @@
         @endif
 
         <div class="space-y-6">
-            <x-card title="Data Invoice" description="Nomor invoice, tanggal, dan data pembeli untuk faktur pajak.">
-                <div class="grid gap-4 md:grid-cols-3">
+            <x-card title="1. Informasi Invoice" description="Nomor invoice, tanggal, nomor PO, kode transaksi, dan tarif pajak.">
+                <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                     <div>
-                        <label for="invoice_no" class="mb-1 block text-sm font-medium text-muted-foreground">Nomor Invoice</label>
+                        <label for="invoice_no" class="mb-1 block text-sm font-medium text-foreground">Nomor Invoice <span class="text-destructive">*</span></label>
                         <x-input id="invoice_no" name="invoice_no" value="{{ $fieldValue('invoice_no') }}" placeholder="Contoh: DMXS26122184" required @disabled($locked) />
+                        <p class="mt-1 text-xs text-muted-foreground">Nomor unik invoice internal.</p>
                     </div>
                     <div>
-                        <label for="invoice_date" class="mb-1 block text-sm font-medium text-muted-foreground">Tanggal Invoice</label>
+                        <label for="invoice_date" class="mb-1 block text-sm font-medium text-foreground">Tanggal Invoice <span class="text-destructive">*</span></label>
                         <x-input id="invoice_date" name="invoice_date" type="date"
                                  value="{{ old('invoice_date', $invoice->invoice_date?->format('Y-m-d')) }}" required @disabled($locked) />
+                        <p class="mt-1 text-xs text-muted-foreground">Tanggal faktur pajak diterbitkan.</p>
                     </div>
                     <div>
-                        <label for="po_number" class="mb-1 block text-sm font-medium text-muted-foreground">Nomor PO</label>
+                        <label for="po_number" class="mb-1 block text-sm font-medium text-foreground">Nomor PO</label>
                         <x-input id="po_number" name="po_number" value="{{ $fieldValue('po_number') }}" placeholder="Contoh: SGM-M-26668-26001" @disabled($locked) />
+                        <p class="mt-1 text-xs text-muted-foreground">Opsional, muncul di referensi invoice.</p>
                     </div>
                     <div>
-                        <label for="trx_code" class="mb-1 block text-sm font-medium text-muted-foreground">Kode Transaksi</label>
+                        <label for="trx_code" class="mb-1 block text-sm font-medium text-foreground">Kode Transaksi <span class="text-destructive">*</span></label>
                         <select id="trx_code" name="trx_code" required class="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1 text-sm" @disabled($locked)>
                             <option value="01" @selected($fieldValue('trx_code', '01') === '01')>01 — Normal</option>
                             <option value="04" @selected($fieldValue('trx_code', '01') === '04')>04 — Penggantian</option>
                             <option value="08" @selected($fieldValue('trx_code', '01') === '08')>08 — Dibebaskan (PP 49/2022)</option>
                         </select>
+                        <p class="mt-1 text-xs text-muted-foreground">Pilih 08 untuk PPN dibebaskan.</p>
                     </div>
                     <div>
-                        <label for="vat_rate" class="mb-1 block text-sm font-medium text-muted-foreground">Tarif PPN (%)</label>
+                        <label for="vat_rate" class="mb-1 block text-sm font-medium text-foreground">Tarif PPN (%) <span class="text-destructive">*</span></label>
                         <x-input id="vat_rate" name="vat_rate" type="number" step="0.01" min="0" max="100"
                                  value="{{ $fieldValue('vat_rate', $defaults['vat_rate'] ?? 12) }}" placeholder="12" required @disabled($locked) />
+                        <p class="mt-1 text-xs text-muted-foreground">Default 12%, dipakai untuk hitung DPP &amp; PPN.</p>
                     </div>
                     <div>
-                        <label for="down_payment" class="mb-1 block text-sm font-medium text-muted-foreground">Uang Muka / Termin (Rp)</label>
+                        <label for="down_payment" class="mb-1 block text-sm font-medium text-foreground">Uang Muka / Termin (Rp)</label>
                         <x-input id="down_payment" name="down_payment" type="number" step="0.01" min="0"
                                  value="{{ $fieldValue('down_payment', 0) }}" placeholder="0" @disabled($locked) />
+                        <p class="mt-1 text-xs text-muted-foreground">Isi 0 bila tidak ada uang muka.</p>
                     </div>
                 </div>
             </x-card>
 
-            <x-card title="Data Pembeli" description="NPWP/NIK pembeli 16 digit, nama, alamat, NITKU 22 digit bila ada.">
-                <div class="grid gap-4 md:grid-cols-3">
+            <x-card title="2. Data Pembeli" description="Identitas pembeli untuk faktur pajak. Wajib diisi sebelum Mark Approved.">
+                <div class="grid gap-4 md:grid-cols-2">
                     <div>
-                        <label for="buyer_id_type" class="mb-1 block text-sm font-medium text-muted-foreground">Jenis Identitas</label>
+                        <label for="buyer_name" class="mb-1 block text-sm font-medium text-foreground">Nama Pembeli <span class="text-destructive">*</span></label>
+                        <x-input id="buyer_name" name="buyer_name" value="{{ $fieldValue('buyer_name') }}" placeholder="Contoh: SINAR GUNUNG MOROWALI" @disabled($locked) />
+                    </div>
+                    <div>
+                        <label for="buyer_email" class="mb-1 block text-sm font-medium text-foreground">Email Pembeli</label>
+                        <x-input id="buyer_email" name="buyer_email" type="email" value="{{ $fieldValue('buyer_email') }}" placeholder="pajak@perusahaan.co.id" @disabled($locked) />
+                        <p class="mt-1 text-xs text-muted-foreground">Opsional.</p>
+                    </div>
+                    <div>
+                        <label for="buyer_id_type" class="mb-1 block text-sm font-medium text-foreground">Jenis Identitas</label>
                         <select id="buyer_id_type" name="buyer_id_type" class="flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1 text-sm" @disabled($locked)>
                             <option value="TIN" @selected($fieldValue('buyer_id_type', 'TIN') === 'TIN')>NPWP (TIN)</option>
                             <option value="National ID" @selected($fieldValue('buyer_id_type', 'TIN') === 'National ID')>NIK (National ID)</option>
                         </select>
                     </div>
                     <div>
-                        <label for="buyer_tin" class="mb-1 block text-sm font-medium text-muted-foreground">NPWP / NIK (16 digit)</label>
-                        <x-input id="buyer_tin" name="buyer_tin" value="{{ $fieldValue('buyer_tin') }}" placeholder="Contoh: 0626213755833000" @disabled($locked) />
-                    </div>
-                    <div>
-                        <label for="buyer_nitku" class="mb-1 block text-sm font-medium text-muted-foreground">NITKU (22 digit, opsional)</label>
-                        <x-input id="buyer_nitku" name="buyer_nitku" value="{{ $fieldValue('buyer_nitku') }}" placeholder="Contoh: 0626213755833000000000" @disabled($locked) />
+                        <label for="buyer_tin" class="mb-1 block text-sm font-medium text-foreground">NPWP / NIK (16 digit) <span class="text-destructive">*</span></label>
+                        <x-input id="buyer_tin" name="buyer_tin" value="{{ $fieldValue('buyer_tin') }}" placeholder="Contoh: 0626213755833000" maxlength="16" @disabled($locked) />
+                        <p class="mt-1 text-xs text-muted-foreground">16 digit angka tanpa spasi/titik/tanda hubung.</p>
                     </div>
                     <div class="md:col-span-2">
-                        <label for="buyer_name" class="mb-1 block text-sm font-medium text-muted-foreground">Nama Pembeli</label>
-                        <x-input id="buyer_name" name="buyer_name" value="{{ $fieldValue('buyer_name') }}" placeholder="Contoh: SINAR GUNUNG MOROWALI" @disabled($locked) />
+                        <label for="buyer_nitku" class="mb-1 block text-sm font-medium text-foreground">NITKU (22 digit, opsional)</label>
+                        <x-input id="buyer_nitku" name="buyer_nitku" value="{{ $fieldValue('buyer_nitku') }}" placeholder="Contoh: 0626213755833000000000" maxlength="22" @disabled($locked) />
+                        <p class="mt-1 text-xs text-muted-foreground">Bila kosong, XML memakai NPWP + 000000. Isi hanya bila punya NITKU 22 digit.</p>
                     </div>
-                    <div>
-                        <label for="buyer_email" class="mb-1 block text-sm font-medium text-muted-foreground">Email Pembeli (opsional)</label>
-                        <x-input id="buyer_email" name="buyer_email" type="email" value="{{ $fieldValue('buyer_email') }}" placeholder="pajak@perusahaan.co.id" @disabled($locked) />
-                    </div>
-                    <div class="md:col-span-3">
-                        <label for="buyer_address" class="mb-1 block text-sm font-medium text-muted-foreground">Alamat Pembeli</label>
-                        <textarea id="buyer_address" name="buyer_address" rows="2"
-                                  placeholder="Alamat lengkap pembeli"
+                    <div class="md:col-span-2">
+                        <label for="buyer_address" class="mb-1 block text-sm font-medium text-foreground">Alamat Pembeli <span class="text-destructive">*</span></label>
+                        <textarea id="buyer_address" name="buyer_address" rows="3"
+                                  placeholder="Contoh: DESA LABOTA, RT 000, RW 000, LABOTA, BAHODOPI, KAB. MOROWALI, SULAWESI TENGAH 94951"
                                   class="flex w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
                                   @disabled($locked)>{{ $fieldValue('buyer_address') }}</textarea>
                     </div>
                 </div>
             </x-card>
 
-            <x-card title="Barang / Jasa" description="Pilih produk dari daftar untuk mengisi otomatis, lalu semua field tetap bisa diubah custom.">
-                <div class="w-full overflow-x-auto">
-                    <table class="w-full min-w-[1180px] text-sm">
-                        <thead class="border-b border-border">
-                            <tr>
-                                <th class="h-10 w-10 px-2 text-left font-medium text-muted-foreground">#</th>
-                                <th class="h-10 min-w-[230px] px-2 text-left font-medium text-muted-foreground">Pilih Produk</th>
-                                <th class="h-10 w-28 px-2 text-left font-medium text-muted-foreground">Kode Coretax</th>
-                                <th class="h-10 min-w-[260px] px-2 text-left font-medium text-muted-foreground">Nama Barang/Jasa</th>
-                                <th class="h-10 w-24 px-2 text-left font-medium text-muted-foreground">Qty</th>
-                                <th class="h-10 w-28 px-2 text-left font-medium text-muted-foreground">Satuan (Tampilan)</th>
-                                <th class="h-10 w-28 px-2 text-left font-medium text-muted-foreground">Satuan Coretax (XML)</th>
-                                <th class="h-10 w-36 px-2 text-left font-medium text-muted-foreground">Harga Satuan</th>
-                                <th class="h-10 w-32 px-2 text-left font-medium text-muted-foreground">Diskon</th>
-                                <th class="h-10 w-24 px-2 text-left font-medium text-muted-foreground">PPnBM %</th>
-                                <th class="h-10 w-36 px-2 text-right font-medium text-muted-foreground">Jumlah</th>
-                                <th class="h-10 w-14 px-2"></th>
-                            </tr>
-                        </thead>
-                        <tbody id="items_body"></tbody>
-                    </table>
-                </div>
+            <x-card title="3. Barang / Jasa" description="Setiap barang tampil sebagai kartu. Pilih produk untuk mengisi otomatis, lalu semua kolom tetap bisa diubah manual.">
+                <div id="items_container" class="space-y-3"></div>
 
                 @unless($locked)
-                    <div class="mt-3">
-                        <x-button type="button" variant="outline" onclick="addRow()">+ Tambah Baris</x-button>
+                    <div class="mt-4">
+                        <button type="button" onclick="addRow()"
+                                class="inline-flex h-10 w-full items-center justify-center rounded-lg border border-dashed border-border text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground">
+                            + Tambah Baris Barang / Jasa
+                        </button>
                     </div>
                 @endunless
 
-                <div class="mt-5 grid gap-2 border-t border-border pt-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
-                    <div class="flex justify-between gap-4"><span class="text-muted-foreground">Harga Jual / Penggantian</span><span id="sum_selling" class="font-medium">0,00</span></div>
-                    <div class="flex justify-between gap-4"><span class="text-muted-foreground">Dikurangi Potongan Harga</span><span id="sum_discount" class="font-medium">0,00</span></div>
-                    <div class="flex justify-between gap-4"><span class="text-muted-foreground">Dikurangi Uang Muka</span><span id="sum_dp" class="font-medium">0,00</span></div>
-                    <div class="flex justify-between gap-4"><span class="text-muted-foreground">Dasar Pengenaan Pajak (DPP)</span><span id="sum_dpp" class="font-medium">0,00</span></div>
-                    <div class="flex justify-between gap-4"><span class="text-muted-foreground">Jumlah PPN</span><span id="sum_vat" class="font-medium">0,00</span></div>
-                    <div class="flex justify-between gap-4"><span class="text-muted-foreground">Jumlah PPnBM</span><span id="sum_ppnbm" class="font-medium">0,00</span></div>
-                    <div class="flex justify-between gap-4 lg:col-span-3 lg:border-t lg:border-border lg:pt-2"><span class="font-semibold">Total Akhir</span><span id="sum_grand" class="text-base font-bold">0,00</span></div>
+                <div class="mt-6 rounded-lg border border-border bg-muted/30 p-4">
+                    <h4 class="mb-3 text-sm font-semibold text-foreground">Ringkasan Perhitungan</h4>
+                    <div class="grid gap-2 text-sm sm:grid-cols-2">
+                        <div class="flex justify-between gap-4 rounded-md bg-background px-3 py-2">
+                            <span class="text-muted-foreground">Harga Jual / Penggantian</span>
+                            <span id="sum_selling" class="font-medium">0,00</span>
+                        </div>
+                        <div class="flex justify-between gap-4 rounded-md bg-background px-3 py-2">
+                            <span class="text-muted-foreground">Dikurangi Potongan Harga</span>
+                            <span id="sum_discount" class="font-medium">0,00</span>
+                        </div>
+                        <div class="flex justify-between gap-4 rounded-md bg-background px-3 py-2">
+                            <span class="text-muted-foreground">Dikurangi Uang Muka</span>
+                            <span id="sum_dp" class="font-medium">0,00</span>
+                        </div>
+                        <div class="flex justify-between gap-4 rounded-md bg-background px-3 py-2">
+                            <span class="text-muted-foreground">Dasar Pengenaan Pajak (DPP)</span>
+                            <span id="sum_dpp" class="font-medium">0,00</span>
+                        </div>
+                        <div class="flex justify-between gap-4 rounded-md bg-background px-3 py-2">
+                            <span class="text-muted-foreground">Jumlah PPN</span>
+                            <span id="sum_vat" class="font-medium">0,00</span>
+                        </div>
+                        <div class="flex justify-between gap-4 rounded-md bg-background px-3 py-2">
+                            <span class="text-muted-foreground">Jumlah PPnBM</span>
+                            <span id="sum_ppnbm" class="font-medium">0,00</span>
+                        </div>
+                        <div class="flex justify-between gap-4 rounded-md border border-primary/40 bg-primary/10 px-3 py-2 sm:col-span-2">
+                            <span class="font-semibold text-foreground">Total Akhir</span>
+                            <span id="sum_grand" class="text-base font-bold text-foreground">0,00</span>
+                        </div>
+                    </div>
                 </div>
             </x-card>
 
-            <x-card title="Penjual, Fasilitas, dan Tanda Tangan" description="Data penjual, catatan fasilitas PPN, penandatangan, dan rekening bank untuk Excel invoice.">
+            <x-card title="4. Penjual, Fasilitas PPN & Tanda Tangan" description="Default sudah terisi dari data PT DMX. Ubah bila perlu untuk tampilan PDF/Excel/XML.">
                 <div class="grid gap-4 md:grid-cols-2">
                     <div>
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">Nama Penjual</label>
+                        <label class="mb-1 block text-sm font-medium text-foreground">Nama Penjual</label>
                         <x-input name="seller_name" value="{{ $fieldValue('seller_name', $defaults['seller_name'] ?? '') }}" @disabled($locked) />
                     </div>
                     <div>
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">NPWP Penjual</label>
-                        <x-input name="seller_tin" value="{{ $fieldValue('seller_tin', $defaults['seller_tin'] ?? '') }}" @disabled($locked) />
+                        <label class="mb-1 block text-sm font-medium text-foreground">NPWP Penjual</label>
+                        <x-input name="seller_tin" value="{{ $fieldValue('seller_tin', $defaults['seller_tin'] ?? '') }}" placeholder="16 digit" @disabled($locked) />
                     </div>
                     <div class="md:col-span-2">
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">Alamat Penjual</label>
+                        <label class="mb-1 block text-sm font-medium text-foreground">Alamat Penjual</label>
                         <textarea name="seller_address" rows="2" class="flex w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" @disabled($locked)>{{ $fieldValue('seller_address', $defaults['seller_address'] ?? '') }}</textarea>
                     </div>
                     <div>
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">NITKU Penjual</label>
-                        <x-input name="seller_nitku" value="{{ $fieldValue('seller_nitku', $defaults['seller_nitku'] ?? '') }}" @disabled($locked) />
+                        <label class="mb-1 block text-sm font-medium text-foreground">NITKU Penjual</label>
+                        <x-input name="seller_nitku" value="{{ $fieldValue('seller_nitku', $defaults['seller_nitku'] ?? '') }}" placeholder="22 digit" @disabled($locked) />
                     </div>
                     <div>
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">Catatan Fasilitas PPN</label>
-                        <x-input name="facility_note" value="{{ $fieldValue('facility_note', $defaults['facility_note'] ?? '') }}" @disabled($locked) />
+                        <label class="mb-1 block text-sm font-medium text-foreground">Catatan Fasilitas PPN</label>
+                        <x-input name="facility_note" value="{{ $fieldValue('facility_note', $defaults['facility_note'] ?? '') }}" placeholder="PPN Dibebaskan berdasarkan PP Nomor 49 Tahun 2022" @disabled($locked) />
+                        <p class="mt-1 text-xs text-muted-foreground">Tampil di kotak kiri bawah faktur pajak.</p>
                     </div>
                     <div>
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">Kota Penandatangan</label>
+                        <label class="mb-1 block text-sm font-medium text-foreground">Kota Penandatangan</label>
                         <x-input name="signer_city" value="{{ $fieldValue('signer_city', $defaults['signer_city'] ?? '') }}" @disabled($locked) />
                     </div>
                     <div>
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">Nama Penandatangan</label>
+                        <label class="mb-1 block text-sm font-medium text-foreground">Nama Penandatangan</label>
                         <x-input name="signer_name" value="{{ $fieldValue('signer_name', $defaults['signer_name'] ?? '') }}" @disabled($locked) />
                     </div>
                     <div>
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">Nama Bank</label>
+                        <label class="mb-1 block text-sm font-medium text-foreground">Nama Bank</label>
                         <x-input name="bank_name" value="{{ $fieldValue('bank_name', $defaults['bank_name'] ?? '') }}" @disabled($locked) />
                     </div>
                     <div>
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">Nama Rekening</label>
+                        <label class="mb-1 block text-sm font-medium text-foreground">Nama Rekening</label>
                         <x-input name="bank_account_name" value="{{ $fieldValue('bank_account_name', $defaults['bank_account_name'] ?? '') }}" @disabled($locked) />
                     </div>
                     <div>
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">Nomor Rekening</label>
+                        <label class="mb-1 block text-sm font-medium text-foreground">Nomor Rekening</label>
                         <x-input name="bank_account_no" value="{{ $fieldValue('bank_account_no', $defaults['bank_account_no'] ?? '') }}" @disabled($locked) />
                     </div>
                     <div class="md:col-span-2">
-                        <label class="mb-1 block text-sm font-medium text-muted-foreground">Catatan Internal (tidak dicetak)</label>
+                        <label class="mb-1 block text-sm font-medium text-foreground">Catatan Internal (tidak dicetak)</label>
                         <textarea name="notes" rows="2" class="flex w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" @disabled($locked)>{{ $fieldValue('notes') }}</textarea>
                     </div>
                 </div>
@@ -254,7 +267,7 @@
         </div>
 
         @unless($locked)
-            <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
+            <div class="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4 shadow-sm">
                 <div>
                     @if($isEdit)
                         <button type="button" onclick="document.getElementById('delete_modal').showModal()"
@@ -272,6 +285,12 @@
     </form>
 
     @if($isEdit && ! $locked)
+        <form id="approve_form" method="POST" action="{{ route('tax.special-morowali.approve', $invoice) }}" class="mt-3 flex justify-end"
+              onsubmit="return confirm('Approve invoice ini? Setelah Approved data dikunci dan XML Coretax bisa diunduh.');">
+            @csrf
+            <x-button type="submit">Mark Approved</x-button>
+        </form>
+
         <dialog id="delete_modal" class="rounded-lg border border-border bg-card p-0 text-card-foreground shadow-lg backdrop:bg-black/50">
             <form method="POST" action="{{ route('tax.special-morowali.destroy', $invoice) }}" class="w-full max-w-md">
                 @csrf
@@ -302,7 +321,7 @@
     }
 
     function unitOptions(selected) {
-        let html = '<option value="">- Pilih -</option>';
+        let html = '<option value="">- Pilih Satuan -</option>';
         Object.keys(UNITS).forEach(function (code) {
             html += '<option value="' + code + '"' + (code === selected ? ' selected' : '') + '>' + code + ' — ' + UNITS[code] + '</option>';
         });
@@ -310,7 +329,7 @@
     }
 
     function productOptions(selectedId) {
-        let html = '<option value="">— Custom / tanpa produk —</option>';
+        let html = '<option value="">— Pilih produk (atau isi manual) —</option>';
         PRODUCTS.forEach(function (p) {
             html += '<option value="' + p.id + '"' + (String(p.id) === String(selectedId) ? ' selected' : '') + '>' + escapeHtml(p.label) + '</option>';
         });
@@ -328,72 +347,115 @@
             mapping_product_id: '', item_code: '', item_name: '', unit_label: '',
             unit_core_tax: '', qty: 1, unit_price: 0, discount: 0, ppnbm_rate: 0
         }, data || {});
-        const tbody = document.getElementById('items_body');
-        const tr = document.createElement('tr');
-        tr.className = 'border-b border-border align-top item-row';
-        tr.innerHTML = `
-            <td class="px-2 py-2 text-muted-foreground row-number"></td>
-            <td class="px-2 py-2">
-                <select class="product-select flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs" ${LOCKED ? 'disabled' : ''}>
-                    ${productOptions(item.mapping_product_id)}
-                </select>
-            </td>
-            <td class="px-2 py-2"><input type="text" class="item-code flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs" maxlength="6" placeholder="6 digit" value="${escapeHtml(item.item_code)}" ${LOCKED ? 'disabled' : ''}></td>
-            <td class="px-2 py-2"><input type="text" class="item-name flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs" placeholder="Nama barang/jasa" value="${escapeHtml(item.item_name)}" ${LOCKED ? 'disabled' : ''}></td>
-            <td class="px-2 py-2"><input type="number" step="0.01" min="0" class="item-qty flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs text-right" placeholder="0" value="${escapeHtml(item.qty)}" ${LOCKED ? 'disabled' : ''}></td>
-            <td class="px-2 py-2"><input type="text" class="item-unit-label flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs" placeholder="Piece" value="${escapeHtml(item.unit_label)}" ${LOCKED ? 'disabled' : ''}></td>
-            <td class="px-2 py-2"><select class="item-unit-core flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs" ${LOCKED ? 'disabled' : ''}>${unitOptions(item.unit_core_tax)}</select></td>
-            <td class="px-2 py-2"><input type="number" step="0.01" min="0" class="item-price flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs text-right" placeholder="0" value="${escapeHtml(item.unit_price)}" ${LOCKED ? 'disabled' : ''}></td>
-            <td class="px-2 py-2"><input type="number" step="0.01" min="0" class="item-discount flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs text-right" placeholder="0" value="${escapeHtml(item.discount)}" ${LOCKED ? 'disabled' : ''}></td>
-            <td class="px-2 py-2"><input type="number" step="0.01" min="0" max="100" class="item-ppnbm-rate flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-xs text-right" placeholder="0" value="${escapeHtml(item.ppnbm_rate)}" ${LOCKED ? 'disabled' : ''}></td>
-            <td class="px-2 py-2 text-right row-total font-medium">0,00</td>
-            <td class="px-2 py-2 text-right">
-                ${LOCKED ? '' : '<button type="button" class="remove-row rounded-md border border-border px-2 py-1 text-xs text-destructive hover:bg-destructive/10">Hapus</button>'}
-            </td>
+        const container = document.getElementById('items_container');
+        const row = document.createElement('div');
+        row.className = 'item-row rounded-lg border border-border bg-background/40 p-4';
+        row.innerHTML = `
+            <div class="mb-3 flex items-center justify-between gap-3">
+                <span class="row-number text-sm font-semibold text-foreground">Barang #1</span>
+                <button type="button" class="remove-row inline-flex h-8 items-center rounded-md border border-destructive/60 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/10">Hapus Baris</button>
+            </div>
+            <div class="grid gap-3 md:grid-cols-12">
+                <div class="md:col-span-6">
+                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Pilih Produk</label>
+                    <select class="product-select flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-sm">
+                        ${productOptions(item.mapping_product_id)}
+                    </select>
+                    <p class="mt-1 text-[11px] text-muted-foreground">Pilih produk → kode, nama, satuan terisi otomatis. Setelah itu tetap bisa diedit manual.</p>
+                </div>
+                <div class="md:col-span-2">
+                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Kode Coretax <span class="text-destructive">*</span></label>
+                    <input type="text" class="item-code flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-sm" maxlength="6" placeholder="6 digit" value="${escapeHtml(item.item_code)}">
+                </div>
+                <div class="md:col-span-4">
+                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Nama Barang / Jasa <span class="text-destructive">*</span></label>
+                    <input type="text" class="item-name flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-sm" placeholder="Nama barang/jasa" value="${escapeHtml(item.item_name)}">
+                </div>
+            </div>
+            <div class="mt-3 grid grid-cols-2 gap-3 md:grid-cols-6">
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Qty <span class="text-destructive">*</span></label>
+                    <input type="number" step="0.01" min="0" class="item-qty flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-sm text-right" placeholder="0" value="${escapeHtml(item.qty)}">
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Satuan (Tampilan)</label>
+                    <input type="text" class="item-unit-label flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-sm" placeholder="Piece" value="${escapeHtml(item.unit_label)}">
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Satuan Coretax (XML) <span class="text-destructive">*</span></label>
+                    <select class="item-unit-core flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-sm">
+                        ${unitOptions(item.unit_core_tax)}
+                    </select>
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Harga Satuan <span class="text-destructive">*</span></label>
+                    <input type="number" step="0.01" min="0" class="item-price flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-sm text-right" placeholder="0" value="${escapeHtml(item.unit_price)}">
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-muted-foreground">Diskon (Rp)</label>
+                    <input type="number" step="0.01" min="0" class="item-discount flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-sm text-right" placeholder="0" value="${escapeHtml(item.discount)}">
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-medium text-muted-foreground">PPnBM (%)</label>
+                    <input type="number" step="0.01" min="0" max="100" class="item-ppnbm-rate flex h-9 w-full rounded-lg border border-border bg-background px-2 py-1 text-sm text-right" placeholder="0" value="${escapeHtml(item.ppnbm_rate)}">
+                </div>
+            </div>
+            <div class="mt-3 flex items-center justify-end gap-2 border-t border-border pt-2 text-sm">
+                <span class="text-muted-foreground">Jumlah baris:</span>
+                <span class="row-total font-semibold text-foreground">Rp 0,00</span>
+            </div>
         `;
-        tbody.appendChild(tr);
-        bindRow(tr);
+        container.appendChild(row);
+        bindRow(row);
+        renumberRows();
         recalculate();
     }
 
-    function bindRow(tr) {
-        tr.querySelector('.product-select').addEventListener('change', function () {
+    function bindRow(row) {
+        row.querySelector('.product-select').addEventListener('change', function () {
             const product = PRODUCTS.find(p => String(p.id) === String(this.value));
             if (!product) return;
             const code = product.code_coretax || product.code_internal || product.code_external || '';
-            tr.querySelector('.item-code').value = String(code);
-            tr.querySelector('.item-name').value = product.name || product.name_external || '';
+            row.querySelector('.item-code').value = String(code);
+            row.querySelector('.item-name').value = product.name || product.name_external || '';
             recalculate();
         });
-        tr.querySelectorAll('input').forEach(function (input) {
+        row.querySelectorAll('input').forEach(function (input) {
             input.addEventListener('input', recalculate);
         });
-        const removeBtn = tr.querySelector('.remove-row');
+        const removeBtn = row.querySelector('.remove-row');
         if (removeBtn) {
             removeBtn.addEventListener('click', function () {
-                tr.remove();
+                row.remove();
+                renumberRows();
                 recalculate();
             });
         }
     }
 
+    function renumberRows() {
+        document.querySelectorAll('#items_container .item-row').forEach(function (row, index) {
+            const label = row.querySelector('.row-number');
+            if (label) label.textContent = 'Barang #' + (index + 1);
+        });
+    }
+
     function recalculate() {
-        const rows = Array.from(document.querySelectorAll('#items_body tr.item-row'));
+        const rows = Array.from(document.querySelectorAll('#items_container .item-row'));
         let selling = 0, discount = 0, ppnbm = 0;
 
-        rows.forEach(function (tr, index) {
-            const qty = Number(tr.querySelector('.item-qty').value) || 0;
-            const price = Number(tr.querySelector('.item-price').value) || 0;
-            const disc = Number(tr.querySelector('.item-discount').value) || 0;
-            const rate = Number(tr.querySelector('.item-ppnbm-rate').value) || 0;
+        rows.forEach(function (row) {
+            const qty = Number(row.querySelector('.item-qty').value) || 0;
+            const price = Number(row.querySelector('.item-price').value) || 0;
+            const disc = Number(row.querySelector('.item-discount').value) || 0;
+            const rate = Number(row.querySelector('.item-ppnbm-rate').value) || 0;
             const gross = qty * price;
             const net = Math.max(0, gross - disc);
             selling += gross;
             discount += disc;
             ppnbm += net * rate / 100;
 
-            tr.querySelector('.row-number').textContent = index + 1;
-            tr.querySelector('.row-total').textContent = formatNumber(gross);
+            row.querySelector('.row-total').textContent = 'Rp ' + formatNumber(gross);
         });
 
         const vatRate = Number(document.getElementById('vat_rate').value) || 0;
@@ -413,8 +475,8 @@
     }
 
     function reindexInputs() {
-        const rows = Array.from(document.querySelectorAll('#items_body tr.item-row'));
-        rows.forEach(function (tr, index) {
+        const rows = Array.from(document.querySelectorAll('#items_container .item-row'));
+        rows.forEach(function (row, index) {
             const map = {
                 '.product-select': 'items[' + index + '][mapping_product_id]',
                 '.item-code': 'items[' + index + '][item_code]',
@@ -427,7 +489,7 @@
                 '.item-ppnbm-rate': 'items[' + index + '][ppnbm_rate]',
             };
             Object.keys(map).forEach(function (selector) {
-                const el = tr.querySelector(selector);
+                const el = row.querySelector(selector);
                 if (el) el.setAttribute('name', map[selector]);
             });
         });
