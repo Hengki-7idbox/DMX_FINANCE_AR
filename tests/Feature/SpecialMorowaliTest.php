@@ -397,6 +397,6 @@ class SpecialMorowaliTest extends TestCase
             ->assertSee('Informasi Invoice')
             ->assertSee('Barang / Jasa')
             ->assertSee('name="invoice_no"', false)
-            ->assertSee('Download XML');
+            ->assertSee('XML Coretax');
     }
 }
