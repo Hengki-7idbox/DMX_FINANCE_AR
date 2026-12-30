@@ -40,6 +40,7 @@ class SpecialMorowaliInvoiceService
             'bank_name' => self::DEFAULT_BANK_NAME,
             'bank_account_name' => self::DEFAULT_BANK_ACCOUNT_NAME,
             'bank_account_no' => self::DEFAULT_BANK_ACCOUNT_NO,
+            'buyer_name' => 'PT. SINAR GUNUNG MOROWALI',
             'buyer_id_type' => 'TIN',
             'down_payment' => 0,
         ];

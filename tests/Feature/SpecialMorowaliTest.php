@@ -281,7 +281,8 @@ class SpecialMorowaliTest extends TestCase
             ->assertSee('name="invoice_no"', false)
             ->assertSee('name="invoice_date"', false)
             ->assertSee('name="po_number"', false)
-            ->assertSee('function addRow(data)', false);
+            ->assertSee('id="invoice_form"', false)
+            ->assertSee('3. Barang / Jasa');
 
         $this->get(route('tax.special-morowali.mockup', $invoice))
             ->assertOk()
