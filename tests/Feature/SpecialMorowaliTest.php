@@ -274,7 +274,14 @@ class SpecialMorowaliTest extends TestCase
             ->assertSee('DMXS26120001')
             ->assertSee('View Mockup');
 
-        $this->get(route('tax.special-morowali.create'))->assertOk();
+        $this->get(route('tax.special-morowali.create'))
+            ->assertOk()
+            ->assertSee('JL. AGUNG BARAT 1 BLOK A3 NO.18 -19, SUNTER AGUNG, JAKARTA UTARA')
+            ->assertSee('0029 3271 2904 1000')
+            ->assertSee('name="invoice_no"', false)
+            ->assertSee('name="invoice_date"', false)
+            ->assertSee('name="po_number"', false)
+            ->assertSee('function addRow(data)', false);
 
         $this->get(route('tax.special-morowali.mockup', $invoice))
             ->assertOk()
@@ -285,6 +292,8 @@ class SpecialMorowaliTest extends TestCase
         $this->get(route('tax.special-morowali.edit', $invoice))
             ->assertOk()
             ->assertSee('Informasi Invoice')
-            ->assertSee('Barang / Jasa');
+            ->assertSee('Barang / Jasa')
+            ->assertSee('name="invoice_no"', false)
+            ->assertSee('Download XML');
     }
 }

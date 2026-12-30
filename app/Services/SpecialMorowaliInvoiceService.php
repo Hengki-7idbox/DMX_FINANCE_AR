@@ -10,7 +10,7 @@ use Illuminate\Validation\ValidationException;
 class SpecialMorowaliInvoiceService
 {
     public const DEFAULT_SELLER_NAME = 'PT. DMX TRADING INDONESIA';
-    public const DEFAULT_SELLER_ADDRESS = 'JL AGUNG BARAT I BLOK A/3 NO.19, RT 001, RW 010, SUNTER AGUNG, TANJUNG PRIOK, KOTA ADM. JAKARTA UTARA, DKI JAKARTA 14350';
+    public const DEFAULT_SELLER_ADDRESS = 'JL. AGUNG BARAT 1 BLOK A3 NO.18 -19, SUNTER AGUNG, JAKARTA UTARA';
     public const DEFAULT_FACILITY_NOTE = 'PPN Dibebaskan berdasarkan PP Nomor 49 Tahun 2022';
     public const DEFAULT_SIGNER = 'YANG XIAO QIANG';
     public const DEFAULT_BANK_NAME = 'BCA KCP PLUIT RAYA';
@@ -22,13 +22,16 @@ class SpecialMorowaliInvoiceService
      */
     public function defaults(): array
     {
-        $sellerTin = trim((string) Setting::get('seller_tin', '0029327129041000'));
+        $sellerTinRaw = preg_replace('/\D+/', '', (string) Setting::get('seller_tin', '0029327129041000')) ?: '0029327129041000';
+        $sellerTinDisplay = strlen($sellerTinRaw) === 16
+            ? trim(chunk_split($sellerTinRaw, 4, ' '))
+            : $sellerTinRaw;
 
         return [
             'seller_name' => self::DEFAULT_SELLER_NAME,
             'seller_address' => self::DEFAULT_SELLER_ADDRESS,
-            'seller_tin' => $sellerTin,
-            'seller_nitku' => $sellerTin !== '' ? $sellerTin . '000000' : '',
+            'seller_tin' => $sellerTinDisplay,
+            'seller_nitku' => $sellerTinRaw . '000000',
             'trx_code' => '01',
             'vat_rate' => (float) Setting::get('tax2_rate', '12'),
             'facility_note' => self::DEFAULT_FACILITY_NOTE,

@@ -18,6 +18,8 @@
     }
     $fieldValue = fn (string $key, $fallback = null) => old($key, $invoice->{$key} ?? $fallback);
     $unitOptions = $units ?? [];
+    $inputClass = 'flex h-9 w-full rounded-lg border border-border bg-background px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50';
+    $disabledAttr = $locked ? 'disabled' : '';
 @endphp
 
 <x-layouts.app>
@@ -92,18 +94,18 @@
                 <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                     <div>
                         <label for="invoice_no" class="mb-1 block text-sm font-medium text-foreground">Nomor Invoice <span class="text-destructive">*</span></label>
-                        <x-input id="invoice_no" name="invoice_no" value="{{ $fieldValue('invoice_no') }}" placeholder="Contoh: DMXS26122184" required @disabled($locked) />
+                        <input type="text" id="invoice_no" name="invoice_no" value="{{ $fieldValue('invoice_no') }}" placeholder="Contoh: DMXS26122184" class="{{ $inputClass }}" {{ $disabledAttr }} required>
                         <p class="mt-1 text-xs text-muted-foreground">Nomor unik invoice internal.</p>
                     </div>
                     <div>
                         <label for="invoice_date" class="mb-1 block text-sm font-medium text-foreground">Tanggal Invoice <span class="text-destructive">*</span></label>
-                        <x-input id="invoice_date" name="invoice_date" type="date"
-                                 value="{{ old('invoice_date', $invoice->invoice_date?->format('Y-m-d')) }}" required @disabled($locked) />
+                        <input type="date" id="invoice_date" name="invoice_date"
+                               value="{{ old('invoice_date', $invoice->invoice_date?->format('Y-m-d')) }}" class="{{ $inputClass }}" {{ $disabledAttr }} required>
                         <p class="mt-1 text-xs text-muted-foreground">Tanggal faktur pajak diterbitkan.</p>
                     </div>
                     <div>
                         <label for="po_number" class="mb-1 block text-sm font-medium text-foreground">Nomor PO</label>
-                        <x-input id="po_number" name="po_number" value="{{ $fieldValue('po_number') }}" placeholder="Contoh: SGM-M-26668-26001" @disabled($locked) />
+                        <input type="text" id="po_number" name="po_number" value="{{ $fieldValue('po_number') }}" placeholder="Contoh: SGM-M-26668-26001" class="{{ $inputClass }}" {{ $disabledAttr }}>
                         <p class="mt-1 text-xs text-muted-foreground">Opsional, muncul di referensi invoice.</p>
                     </div>
                     <div>
@@ -117,14 +119,14 @@
                     </div>
                     <div>
                         <label for="vat_rate" class="mb-1 block text-sm font-medium text-foreground">Tarif PPN (%) <span class="text-destructive">*</span></label>
-                        <x-input id="vat_rate" name="vat_rate" type="number" step="0.01" min="0" max="100"
-                                 value="{{ $fieldValue('vat_rate', $defaults['vat_rate'] ?? 12) }}" placeholder="12" required @disabled($locked) />
+                        <input type="number" step="0.01" min="0" max="100" id="vat_rate" name="vat_rate"
+                               value="{{ $fieldValue('vat_rate', $defaults['vat_rate'] ?? 12) }}" placeholder="12" class="{{ $inputClass }}" {{ $disabledAttr }} required>
                         <p class="mt-1 text-xs text-muted-foreground">Default 12%, dipakai untuk hitung DPP &amp; PPN.</p>
                     </div>
                     <div>
                         <label for="down_payment" class="mb-1 block text-sm font-medium text-foreground">Uang Muka / Termin (Rp)</label>
-                        <x-input id="down_payment" name="down_payment" type="number" step="0.01" min="0"
-                                 value="{{ $fieldValue('down_payment', 0) }}" placeholder="0" @disabled($locked) />
+                        <input type="number" step="0.01" min="0" id="down_payment" name="down_payment"
+                               value="{{ $fieldValue('down_payment', 0) }}" placeholder="0" class="{{ $inputClass }}" {{ $disabledAttr }}>
                         <p class="mt-1 text-xs text-muted-foreground">Isi 0 bila tidak ada uang muka.</p>
                     </div>
                 </div>
@@ -134,11 +136,11 @@
                 <div class="grid gap-4 md:grid-cols-2">
                     <div>
                         <label for="buyer_name" class="mb-1 block text-sm font-medium text-foreground">Nama Pembeli <span class="text-destructive">*</span></label>
-                        <x-input id="buyer_name" name="buyer_name" value="{{ $fieldValue('buyer_name') }}" placeholder="Contoh: SINAR GUNUNG MOROWALI" @disabled($locked) />
+                        <input type="text" id="buyer_name" name="buyer_name" value="{{ $fieldValue('buyer_name') }}" placeholder="Contoh: PT. SINAR GUNUNG MOROWALI" class="{{ $inputClass }}" {{ $disabledAttr }}>
                     </div>
                     <div>
                         <label for="buyer_email" class="mb-1 block text-sm font-medium text-foreground">Email Pembeli</label>
-                        <x-input id="buyer_email" name="buyer_email" type="email" value="{{ $fieldValue('buyer_email') }}" placeholder="pajak@perusahaan.co.id" @disabled($locked) />
+                        <input type="email" id="buyer_email" name="buyer_email" value="{{ $fieldValue('buyer_email') }}" placeholder="pajak@perusahaan.co.id" class="{{ $inputClass }}" {{ $disabledAttr }}>
                         <p class="mt-1 text-xs text-muted-foreground">Opsional.</p>
                     </div>
                     <div>
@@ -150,12 +152,12 @@
                     </div>
                     <div>
                         <label for="buyer_tin" class="mb-1 block text-sm font-medium text-foreground">NPWP / NIK (16 digit) <span class="text-destructive">*</span></label>
-                        <x-input id="buyer_tin" name="buyer_tin" value="{{ $fieldValue('buyer_tin') }}" placeholder="Contoh: 0626213755833000" maxlength="16" @disabled($locked) />
+                        <input type="text" id="buyer_tin" name="buyer_tin" value="{{ $fieldValue('buyer_tin') }}" placeholder="Contoh: 0626213755833000" maxlength="16" class="{{ $inputClass }}" {{ $disabledAttr }}>
                         <p class="mt-1 text-xs text-muted-foreground">16 digit angka tanpa spasi/titik/tanda hubung.</p>
                     </div>
                     <div class="md:col-span-2">
                         <label for="buyer_nitku" class="mb-1 block text-sm font-medium text-foreground">NITKU (22 digit, opsional)</label>
-                        <x-input id="buyer_nitku" name="buyer_nitku" value="{{ $fieldValue('buyer_nitku') }}" placeholder="Contoh: 0626213755833000000000" maxlength="22" @disabled($locked) />
+                        <input type="text" id="buyer_nitku" name="buyer_nitku" value="{{ $fieldValue('buyer_nitku') }}" placeholder="Contoh: 0626213755833000000000" maxlength="22" class="{{ $inputClass }}" {{ $disabledAttr }}>
                         <p class="mt-1 text-xs text-muted-foreground">Bila kosong, XML memakai NPWP + 000000. Isi hanya bila punya NITKU 22 digit.</p>
                     </div>
                     <div class="md:col-span-2">
@@ -219,11 +221,11 @@
                 <div class="grid gap-4 md:grid-cols-2">
                     <div>
                         <label class="mb-1 block text-sm font-medium text-foreground">Nama Penjual</label>
-                        <x-input name="seller_name" value="{{ $fieldValue('seller_name', $defaults['seller_name'] ?? '') }}" @disabled($locked) />
+                        <input type="text" name="seller_name" value="{{ $fieldValue('seller_name', $defaults['seller_name'] ?? '') }}" class="{{ $inputClass }}" {{ $disabledAttr }}>
                     </div>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-foreground">NPWP Penjual</label>
-                        <x-input name="seller_tin" value="{{ $fieldValue('seller_tin', $defaults['seller_tin'] ?? '') }}" placeholder="16 digit" @disabled($locked) />
+                        <input type="text" name="seller_tin" value="{{ $fieldValue('seller_tin', $defaults['seller_tin'] ?? '') }}" placeholder="0029 3271 2904 1000" class="{{ $inputClass }}" {{ $disabledAttr }}>
                     </div>
                     <div class="md:col-span-2">
                         <label class="mb-1 block text-sm font-medium text-foreground">Alamat Penjual</label>
@@ -231,32 +233,32 @@
                     </div>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-foreground">NITKU Penjual</label>
-                        <x-input name="seller_nitku" value="{{ $fieldValue('seller_nitku', $defaults['seller_nitku'] ?? '') }}" placeholder="22 digit" @disabled($locked) />
+                        <input type="text" name="seller_nitku" value="{{ $fieldValue('seller_nitku', $defaults['seller_nitku'] ?? '') }}" placeholder="22 digit" class="{{ $inputClass }}" {{ $disabledAttr }}>
                     </div>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-foreground">Catatan Fasilitas PPN</label>
-                        <x-input name="facility_note" value="{{ $fieldValue('facility_note', $defaults['facility_note'] ?? '') }}" placeholder="PPN Dibebaskan berdasarkan PP Nomor 49 Tahun 2022" @disabled($locked) />
+                        <input type="text" name="facility_note" value="{{ $fieldValue('facility_note', $defaults['facility_note'] ?? '') }}" placeholder="PPN Dibebaskan berdasarkan PP Nomor 49 Tahun 2022" class="{{ $inputClass }}" {{ $disabledAttr }}>
                         <p class="mt-1 text-xs text-muted-foreground">Tampil di kotak kiri bawah faktur pajak.</p>
                     </div>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-foreground">Kota Penandatangan</label>
-                        <x-input name="signer_city" value="{{ $fieldValue('signer_city', $defaults['signer_city'] ?? '') }}" @disabled($locked) />
+                        <input type="text" name="signer_city" value="{{ $fieldValue('signer_city', $defaults['signer_city'] ?? '') }}" class="{{ $inputClass }}" {{ $disabledAttr }}>
                     </div>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-foreground">Nama Penandatangan</label>
-                        <x-input name="signer_name" value="{{ $fieldValue('signer_name', $defaults['signer_name'] ?? '') }}" @disabled($locked) />
+                        <input type="text" name="signer_name" value="{{ $fieldValue('signer_name', $defaults['signer_name'] ?? '') }}" class="{{ $inputClass }}" {{ $disabledAttr }}>
                     </div>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-foreground">Nama Bank</label>
-                        <x-input name="bank_name" value="{{ $fieldValue('bank_name', $defaults['bank_name'] ?? '') }}" @disabled($locked) />
+                        <input type="text" name="bank_name" value="{{ $fieldValue('bank_name', $defaults['bank_name'] ?? '') }}" class="{{ $inputClass }}" {{ $disabledAttr }}>
                     </div>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-foreground">Nama Rekening</label>
-                        <x-input name="bank_account_name" value="{{ $fieldValue('bank_account_name', $defaults['bank_account_name'] ?? '') }}" @disabled($locked) />
+                        <input type="text" name="bank_account_name" value="{{ $fieldValue('bank_account_name', $defaults['bank_account_name'] ?? '') }}" class="{{ $inputClass }}" {{ $disabledAttr }}>
                     </div>
                     <div>
                         <label class="mb-1 block text-sm font-medium text-foreground">Nomor Rekening</label>
-                        <x-input name="bank_account_no" value="{{ $fieldValue('bank_account_no', $defaults['bank_account_no'] ?? '') }}" @disabled($locked) />
+                        <input type="text" name="bank_account_no" value="{{ $fieldValue('bank_account_no', $defaults['bank_account_no'] ?? '') }}" class="{{ $inputClass }}" {{ $disabledAttr }}>
                     </div>
                     <div class="md:col-span-2">
                         <label class="mb-1 block text-sm font-medium text-foreground">Catatan Internal (tidak dicetak)</label>
@@ -306,7 +308,6 @@
             </form>
         </dialog>
     @endif
-</x-layouts.app>
 
 @unless($locked)
 @push('scripts')
@@ -509,3 +510,4 @@
 </script>
 @endpush
 @endunless
+</x-layouts.app>
