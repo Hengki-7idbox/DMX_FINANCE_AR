@@ -41,6 +41,7 @@ use App\Http\Controllers\OlahDataController;
 use App\Http\Controllers\ReceiveItemController;
 use App\Http\Controllers\ExternalDesktopController;
 use App\Http\Controllers\ExternalReceiveItemController;
+use App\Http\Controllers\ExternalPurchaseInvoiceController;
 
 // Public Routes
 Route::get('/', function () {
@@ -282,7 +283,16 @@ Route::middleware(['auth', 'verified', 'page.access'])->group(function () {
         Route::get('{item}/detail', [ExternalReceiveItemController::class, 'detail'])->name('detail');
         Route::delete('{item}', [ExternalReceiveItemController::class, 'destroy'])->name('destroy');
     });
-    Route::get('external-desktop/purchase-invoices', [ExternalDesktopController::class, 'purchaseInvoice'])->name('external-purchase-invoices.index');
+    Route::prefix('external-desktop/purchase-invoices')->name('external-purchase-invoices.')->group(function () {
+        Route::get('/', [ExternalPurchaseInvoiceController::class, 'index'])->name('index');
+        Route::post('upload', [ExternalPurchaseInvoiceController::class, 'upload'])->name('upload');
+        Route::post('submit', [ExternalPurchaseInvoiceController::class, 'submit'])->name('submit');
+        Route::post('compare-bulk', [ExternalPurchaseInvoiceController::class, 'compareBulk'])->name('compare-bulk');
+        Route::post('delete-bulk', [ExternalPurchaseInvoiceController::class, 'destroyBulk'])->name('destroy-bulk');
+        Route::post('{item}/compare', [ExternalPurchaseInvoiceController::class, 'compare'])->name('compare');
+        Route::get('{item}/detail', [ExternalPurchaseInvoiceController::class, 'detail'])->name('detail');
+        Route::delete('{item}', [ExternalPurchaseInvoiceController::class, 'destroy'])->name('destroy');
+    });
     Route::get('external-desktop/purchase-payments', [ExternalDesktopController::class, 'purchasePayment'])->name('external-purchase-payments.index');
     Route::get('external-desktop/journal-vouchers', [ExternalDesktopController::class, 'journalVoucher'])->name('external-journal-vouchers.index');
     Route::get('external-desktop/payments', [ExternalDesktopController::class, 'payment'])->name('external-payments.index');
