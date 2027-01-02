@@ -832,6 +832,12 @@
             const lines = data.lines || [];
             const expenses = data.expenses || [];
             const summary = data.summary || {};
+            const glAccounts = data.gl_accounts || {};
+            const accountName = (code) => {
+                const raw = String(code || '').trim();
+                if (!raw) return '';
+                return glAccounts[raw.toUpperCase()] || glAccounts[raw] || '';
+            };
 
             document.getElementById('detail_title').textContent = item.invoice_number || 'Detail Dokumen';
             document.getElementById('detail_subtitle').textContent =
@@ -898,9 +904,11 @@
             (expenses || []).forEach(expense => {
                 const amount = Number(expense.gl_amount || 0);
                 if (Math.abs(amount) < 0.000001) return;
+                const code = expense.mapped_account || expense.gl_account || '-';
+                const glName = accountName(code);
                 journalRows.push({
-                    account: expense.mapped_account || expense.gl_account || '-',
-                    description: expense.description || 'APINVDET',
+                    account: code,
+                    description: glName || (expense.description ? expense.description : 'Akun ' + code),
                     debit: amount > 0 ? amount : 0,
                     credit: amount < 0 ? Math.abs(amount) : 0,
                 });
@@ -908,16 +916,25 @@
             if (!summary.has_explicit_ppn_expense && Number(summary.computed_ppn || 0) > 0) {
                 journalRows.push({
                     account: '110610',
-                    description: 'PPN Masukan (otomatis dari TAXCODES)',
+                    description: accountName('110610') || 'PPN Masukan',
                     debit: Number(summary.computed_ppn),
                     credit: 0,
                 });
             }
             const apAmount = Number(summary.total_amount || 0);
             if (Math.abs(apAmount) > 0.000001) {
+                const journalCompare = item.compare_data || {};
+                const aoApCode = journalCompare.ap_account_no || '';
+                const aoApName = journalCompare.ap_account_name || accountName(aoApCode);
+                const xmlApCode = item.ap_account || '';
+                const xmlApName = accountName(xmlApCode);
+                // Utamakan akun AP aktual dari Accurate Online (hasil compare);
+                // APACCOUNT XML hanya dipakai bila kodenya ada di master akun AO.
+                const apCode = aoApCode || (xmlApName ? xmlApCode : '');
+                const apName = aoApName || xmlApName || 'Hutang Usaha (AP)';
                 journalRows.push({
-                    account: item.ap_account || 'Hutang Usaha (AP)',
-                    description: 'Hutang Usaha (AP) — ' + (item.vendor_no_mapped || item.vendor_no || '-'),
+                    account: apCode || 'AP',
+                    description: apName + ' — ' + (item.vendor_no_mapped || item.vendor_no || '-'),
                     debit: apAmount < 0 ? Math.abs(apAmount) : 0,
                     credit: apAmount > 0 ? apAmount : 0,
                 });
@@ -960,7 +977,7 @@
                 '<td class="px-2 py-1.5 text-right text-foreground">' + esc(num(journalDebit)) + '</td>' +
                 '<td class="px-2 py-1.5 text-right text-foreground">' + esc(num(journalCredit)) + '</td>' +
                 '</tr></tfoot></table></div>' +
-                '<div class="mt-1 text-xs text-muted-foreground">Estimasi dari XML/payload: item → debit Persediaan, APINVDET → debit/kredit sesuai tanda, PPN → debit 110610, total invoice → kredit akun AP (APACCOUNT).' +
+                '<div class="mt-1 text-xs text-muted-foreground">Estimasi dari XML/payload: baris item → debit Persediaan, baris biaya (detailExpense) → debit/kredit sesuai tanda, PPN → debit 110610, total invoice → kredit akun AP (aktual dari Accurate Online bila dokumen sudah ada, selain itu APACCOUNT XML). Nama akun diambil dari master Akun Perkiraan Accurate Online.' +
                 '</div></div>';
 
             if (item.description) {
@@ -1105,12 +1122,16 @@
                 html += '<tr><td colspan="6" class="px-2 py-6 text-center text-sm text-muted-foreground">Tidak ada APINVDET.</td></tr>';
             } else {
                 expenses.forEach(expense => {
+                    const expenseCode = expense.mapped_account || expense.gl_account;
+                    const expenseGlName = accountName(expenseCode);
                     const mapped = expense.mapped_account && expense.mapped_account !== expense.gl_account
                         ? esc(expense.gl_account) + ' → ' + esc(expense.mapped_account)
                         : esc(expense.gl_account);
+                    const mappedWithName = mapped +
+                        (expenseGlName ? '<div class="mt-0.5 text-xs font-normal text-muted-foreground">' + esc(expenseGlName) + '</div>' : '');
                     html += '<tr class="border-b border-border align-top">' +
                         '<td class="px-2 py-1.5 text-muted-foreground">' + esc(expense.line_no) + '</td>' +
-                        '<td class="px-2 py-1.5 font-medium text-foreground">' + mapped + '</td>' +
+                        '<td class="px-2 py-1.5 font-medium text-foreground">' + mappedWithName + '</td>' +
                         '<td class="px-2 py-1.5 text-right text-foreground">' + num(expense.gl_amount) + '</td>' +
                         '<td class="px-2 py-1.5 whitespace-normal text-foreground">' + esc(expense.description || '-') + '</td>' +
                         '<td class="px-2 py-1.5 text-foreground">' + (expense.apply_to_item ? 'Ya' : 'Tidak') + '</td>' +

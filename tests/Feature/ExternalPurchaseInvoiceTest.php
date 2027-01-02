@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\ExternalPurchaseInvoice;
+use App\Models\MappingJournalAccount;
 use App\Models\MappingProduct;
 use App\Models\MappingSupplier;
 use App\Models\Setting;
@@ -453,6 +454,103 @@ class ExternalPurchaseInvoiceTest extends TestCase
         $this->assertStringContainsString('2 dokumen Add diproses', (string) session('success'));
         $this->assertStringContainsString('1 node Del diabaikan', (string) session('success'));
         $this->assertStringContainsString('1 baris punya peringatan', (string) session('success'));
+    }
+
+    public function test_detail_mengembalikan_nama_akun_gl_dari_accurate_online(): void
+    {
+        Cache::put('accurate.glaccounts.map', [
+            '110622' => [
+                'id' => 358,
+                'no' => '110622',
+                'name' => 'PPh Pasal 22 Dibayar Dimuka',
+                'accountType' => 'OTHER_CURRENT_ASSET',
+            ],
+            '110610' => [
+                'id' => 750,
+                'no' => '110610',
+                'name' => 'PPN Masukan',
+                'accountType' => 'OTHER_CURRENT_ASSET',
+            ],
+        ], 600);
+
+        $invoice = $this->makeSimpleInvoice('DN01-TEST-GL', [
+            'ap_account' => '210119',
+            'status' => ExternalPurchaseInvoice::STATUS_EXISTS,
+            'compared_at' => now(),
+        ]);
+
+        $invoice->expenses()->create([
+            'line_no' => 1,
+            'key_id' => 1,
+            'gl_account' => '110622',
+            'mapped_account' => '110622',
+            'gl_amount' => 5117875,
+            'description' => '',
+            'apply_to_item' => 0,
+            'charge_to_vendor' => 0,
+            'raw_data' => json_encode([]),
+        ]);
+
+        $admin = User::factory()->create(['is_active' => true]);
+        $admin->assignRole(Role::firstOrCreate(['name' => 'super_admin', 'guard_name' => 'web']));
+
+        $this->actingAs($admin)
+            ->get(route('external-purchase-invoices.detail', ['item' => $invoice->id]))
+            ->assertOk()
+            ->assertJsonPath('gl_accounts.110622', 'PPh Pasal 22 Dibayar Dimuka')
+            ->assertJsonPath('gl_accounts.110610', 'PPN Masukan')
+            ->assertJsonMissingPath('gl_accounts.210119');
+    }
+
+    public function test_compare_menyimpan_akun_ap_aktual_dari_accurate_online(): void
+    {
+        $invoice = $this->makeSimpleInvoice('DN01-TEST-AP', [
+            'status' => ExternalPurchaseInvoice::STATUS_EXISTS,
+            'accurate_id' => 2022,
+            'ap_account' => '210119',
+        ]);
+
+        $client = Mockery::mock(AccurateApiClient::class);
+        $client->shouldReceive('get')
+            ->with('/accurate/api/purchase-invoice/detail.do', ['id' => 2022])
+            ->andReturn([
+                'ok' => true,
+                'status' => 200,
+                'message' => null,
+                'body' => ['d' => [
+                    'id' => 2022,
+                    'number' => 'DN01-TEST-AP',
+                    'apAccount' => ['no' => '210114', 'name' => 'Hutang Forwarder - IDR'],
+                    'detailItem' => [],
+                    'detailExpense' => [],
+                ]],
+            ]);
+        $this->app->instance(AccurateApiClient::class, $client);
+
+        $result = app(ExternalPurchaseInvoiceService::class)->compareExisting($invoice, true);
+
+        $this->assertTrue($result['ok']);
+        $invoice->refresh();
+        $compare = json_decode((string) $invoice->compare_data, true);
+        $this->assertSame('210114', $compare['ap_account_no'] ?? null);
+        $this->assertSame('Hutang Forwarder - IDR', $compare['ap_account_name'] ?? null);
+    }
+
+    public function test_gl_account_name_map_fallback_ke_mapping_journal_accounts(): void
+    {
+        MappingJournalAccount::create([
+            'kode_internal' => '602500',
+            'nama_internal' => 'Beban Sewa',
+            'kode_external' => '602500',
+            'nama_external' => 'Biaya Sewa Rumah',
+            'match_type' => 'code',
+            'is_active' => true,
+        ]);
+
+        $service = app(ExternalPurchaseInvoiceService::class);
+        $names = $service->glAccountNameMap(['602500', '']);
+
+        $this->assertSame('Biaya Sewa Rumah', $names['602500']);
     }
 
     private function baseSubmitClient(string $vendorNo): Mockery\MockInterface

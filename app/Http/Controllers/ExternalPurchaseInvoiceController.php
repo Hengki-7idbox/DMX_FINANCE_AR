@@ -302,11 +302,22 @@ class ExternalPurchaseInvoiceController extends Controller
         $item->load(['lines', 'expenses']);
         $summary = $service->summarize($item);
 
+        $glCodes = [$item->ap_account, '110610'];
+        $compareData = $this->decodeJson($item->compare_data);
+        if (! empty($compareData['ap_account_no'])) {
+            $glCodes[] = $compareData['ap_account_no'];
+        }
+        foreach ($item->expenses as $expense) {
+            $glCodes[] = $expense->mapped_account ?: $expense->gl_account;
+        }
+        $glAccounts = $service->glAccountNameMap($glCodes);
+
         return response()->json([
             'item' => $this->itemPayload($item),
             'lines' => $item->lines->map(fn (ExternalPurchaseInvoiceLine $line) => $this->linePayload($line))->values(),
             'expenses' => $item->expenses->map(fn (ExternalPurchaseInvoiceExpense $expense) => $this->expensePayload($expense))->values(),
             'summary' => $summary,
+            'gl_accounts' => $glAccounts,
             'compare_error' => $compareError,
         ]);
     }

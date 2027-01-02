@@ -686,10 +686,18 @@ class ExternalPurchaseInvoiceService
         $accurateNumber = trim((string) ($detail['number'] ?? $invoice->accurate_number ?? ''));
         $comparedAt = now();
 
+        // Akun AP aktual di Accurate Online (bisa berbeda dari APACCOUNT XML
+        // karena mengikuti default akun hutang vendor).
+        $accurateAp = $detail['apAccount'] ?? null;
+        $accurateApNo = is_array($accurateAp) ? trim((string) ($accurateAp['no'] ?? '')) : '';
+        $accurateApName = is_array($accurateAp) ? trim((string) ($accurateAp['name'] ?? '')) : '';
+
         $compareData = [
             'compared_at' => $comparedAt->toDateTimeString(),
             'accurate_id' => $accurateId,
             'accurate_number' => $accurateNumber !== '' ? $accurateNumber : null,
+            'ap_account_no' => $accurateApNo !== '' ? $accurateApNo : null,
+            'ap_account_name' => $accurateApName !== '' ? $accurateApName : null,
             'xml_line_count' => count($xmlLines),
             'accurate_line_count' => count($accurateLines),
             'diff_count' => $diffCount,
@@ -2066,6 +2074,79 @@ class ExternalPurchaseInvoiceService
         }
 
         return $map;
+    }
+
+    /**
+     * Peta kode akun GL (yang dipakai di payload/jurnal) => nama akun
+     * dari master Accurate Online, dengan fallback ke mapping_journal_accounts.
+     *
+     * @param  array<int,string|null>  $codes
+     * @return array<string,string>
+     */
+    public function glAccountNameMap(array $codes): array
+    {
+        $wanted = [];
+        foreach ($codes as $code) {
+            $normalized = $this->normalize((string) $code);
+            if ($normalized !== '') {
+                $wanted[$normalized] = true;
+            }
+        }
+
+        if ($wanted === []) {
+            return [];
+        }
+
+        $this->ensureDbConnection();
+        $cached = Cache::get(self::CACHE_GL);
+
+        if (! is_array($cached)) {
+            $result = $this->fetchGlAccounts();
+            $cached = ($result['ok'] ?? false) && is_array($result['accounts'] ?? null)
+                ? $result['accounts']
+                : [];
+        }
+
+        $names = [];
+        foreach (array_keys($wanted) as $code) {
+            $entry = $cached[$code] ?? null;
+            if (is_array($entry)) {
+                $name = trim((string) ($entry['name'] ?? ''));
+                if ($name !== '') {
+                    $names[$code] = $name;
+                }
+            }
+        }
+
+        $missing = array_values(array_diff(array_keys($wanted), array_keys($names)));
+        if ($missing !== []) {
+            $rows = MappingJournalAccount::query()
+                ->where('is_active', true)
+                ->where(function ($query) use ($missing) {
+                    $query->whereIn('kode_external', $missing)
+                        ->orWhereIn('kode_internal', $missing);
+                })
+                ->get(['kode_internal', 'kode_external', 'nama_internal', 'nama_external']);
+
+            foreach ($rows as $row) {
+                $external = $this->normalize($row->kode_external);
+                $internal = $this->normalize($row->kode_internal);
+                $externalName = trim((string) $row->nama_external);
+                $internalName = trim((string) $row->nama_internal);
+
+                if ($external !== '' && isset($wanted[$external]) && ! isset($names[$external]) && $externalName !== '') {
+                    $names[$external] = $externalName;
+                }
+
+                if ($internal !== '' && isset($wanted[$internal]) && ! isset($names[$internal])) {
+                    // Kode yang diminta bisa kode internal XML; utamakan nama
+                    // external (nama akun Accurate Online), lalu nama internal.
+                    $names[$internal] = $externalName !== '' ? $externalName : $internalName;
+                }
+            }
+        }
+
+        return $names;
     }
 
     /**
